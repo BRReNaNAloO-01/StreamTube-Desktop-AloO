@@ -9,9 +9,12 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 enum Section {
     General,
     Player,
+    PlayerMenu,
+    Shortcuts,
     Premium,
     Tweaks,
     SponsorBlock,
+    DeArrow,
     Content,
     Subscriptions,
     Privacy,
@@ -24,11 +27,14 @@ enum Section {
 const SECTIONS: &[(Section, &str, &str)] = &[
     (Section::General, "General", "palette"),
     (Section::Player, "Player", "circle-play"),
+    (Section::PlayerMenu, "Player menu", "list-checks"),
+    (Section::Shortcuts, "Shortcuts", "keyboard"),
     (Section::Premium, "Premium features", "sparkles"),
     (Section::Tweaks, "Tweaks", "sliders-horizontal"),
-    (Section::SponsorBlock, "SponsorBlock & DeArrow", "shield-check"),
+    (Section::SponsorBlock, "SponsorBlock", "shield-check"),
+    (Section::DeArrow, "DeArrow", "dearrow"),
     (Section::Content, "Content filters", "funnel"),
-    (Section::Subscriptions, "Subscriptions", "tv"),
+    (Section::Subscriptions, "Subscriptions", "subscriptions"),
     (Section::Privacy, "Privacy", "lock"),
     (Section::Network, "Backend & network", "network"),
     (Section::Downloads, "Downloads", "download"),
@@ -56,8 +62,14 @@ pub struct SettingsPage {
     /// SponsorBlock contribution stats for the private ID (None while loading)
     sb_stats: Option<Result<crate::api::services::SbUserInfo, String>>,
     sb_serial: u64,
+    /// the shortcut waiting for its new key (Settings > Shortcuts)
+    capture_for: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
+
+const GAMEPAD_IDS: [&str; 16] = [
+    "gp-a", "gp-b", "gp-x", "gp-y", "gp-lb", "gp-rb", "gp-lt", "gp-rt", "gp-up", "gp-down", "gp-left", "gp-right", "gp-start", "gp-back", "gp-l3", "gp-r3",
+];
 
 type Setter = fn(&mut Settings, String);
 
@@ -132,6 +144,7 @@ impl SettingsPage {
             open_dd: None,
             dd_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             cap_drag: None,
+            capture_for: None,
             cap_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             search,
             sb_stats: None,
@@ -208,7 +221,23 @@ fn after_change(id: &str, window: &mut Window, cx: &mut App) {
 
 fn card(cx: &App) -> Div {
     let p = pal(cx);
-    div().flex().flex_col().rounded_xl().bg(p.surface).px_5().py_2()
+    div().flex().flex_col().rounded_xl().bg(p.surface).border_1().border_color(p.border).px_5().py_0().overflow_hidden()
+}
+
+/// A small heading over a card ("Account", "Appearance"...).
+fn group_label(text: &str, cx: &App) -> Div {
+    let p = pal(cx);
+    div().px_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(t(text).to_uppercase())
+}
+
+/// Adds a titled card to a page. While searching, a card with no matching row is left out
+/// (`before` is `HITS` when the card's rows started to be built).
+fn group(page: Div, label: &str, before: usize, card: Div, cx: &App) -> Div {
+    let searching = QUERY.with(|q| !q.borrow().is_empty());
+    if searching && HITS.with(|h| h.get()) == before {
+        return page;
+    }
+    page.child(div().flex().flex_col().gap_2().child(group_label(label, cx)).child(card))
 }
 
 thread_local! {
@@ -235,8 +264,8 @@ fn caption_preview(s: &Settings, size: u32) -> AnyElement {
         .when(s.caption_background, |d| d.bg(rgba(s.caption_bg_color, s.caption_bg_opacity)))
         .child(t("Captions look like this"));
     div()
-        .w(px(320.))
-        .h(px(90.))
+        .w(sc(320.))
+        .h(sc(90.))
         .flex()
         .items_end()
         .map(|d| match s.caption_align.as_str() {
@@ -264,6 +293,11 @@ fn row(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> Div {
     row_text(t(title), t(desc), control, cx)
 }
 
+/// Like `row`, with the setting's icon in a rounded tile at the start.
+fn row_i(lead: &str, title: &str, desc: &str, control: impl IntoElement, cx: &App) -> Div {
+    row_text_i(Some(lead), t(title), t(desc), control, cx)
+}
+
 fn settings_search_text(text: &str) -> String {
     text.replace(['İ', 'ı'], "i").to_lowercase()
 }
@@ -288,6 +322,10 @@ fn matches_settings_search(labels: &[&str]) -> bool {
 }
 
 fn row_text(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> Div {
+    row_text_i(None, title, desc, control, cx)
+}
+
+fn row_text_i(lead: Option<&str>, title: &str, desc: &str, control: impl IntoElement, cx: &App) -> Div {
     let p = pal(cx);
     if !matches_settings_search(&[title, desc]) {
         return div();
@@ -302,19 +340,41 @@ fn row_text(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> Div
         .gap_y_2()
         .min_w_0()
         .py_3()
-        .border_b_1()
+        .mt(px(-1.))
+        .border_t_1()
         .border_color(p.border)
         .child(
             div()
                 .flex()
-                .flex_col()
+                .items_center()
+                .gap_3()
                 .flex_1()
                 // lets a long description wrap instead of widening the page,
                 // but never narrower than this
-                .min_w(px(240.))
-                .gap_0p5()
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(title.to_string()))
-                .when(!desc.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).child(desc.to_string()))),
+                .min_w(sc(240.))
+                .when_some(lead.map(str::to_string), |d, name| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size_8()
+                            .rounded(rems(0.5))
+                            .bg(p.surface2)
+                            .child(icon(&name).size_4().text_color(p.text2)),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(title.to_string()))
+                        .when(!desc.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).child(desc.to_string()))),
+                ),
         )
         .child(div().flex_none().child(control))
 }
@@ -333,7 +393,8 @@ fn stacked_row(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> 
         .flex_col()
         .gap_2()
         .py_3()
-        .border_b_1()
+        .mt(px(-1.))
+        .border_t_1()
         .border_color(p.border)
         .child(
             div()
@@ -352,22 +413,46 @@ fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) ->
         .id(id)
         .flex_none()
         .relative()
-        .w(px(40.))
-        .h(px(22.))
+        .w(sc(40.))
+        .h(sc(22.))
         .rounded_full()
         .cursor_pointer()
         .bg(if on { p.accent } else { p.hover })
-        .child(div().absolute().top(px(3.)).left(if on { px(21.) } else { px(3.) }).size(px(16.)).rounded_full().bg(white()))
+        .child(div().absolute().top(sc(3.)).left(if on { sc(21.) } else { sc(3.) }).size(sc(16.)).rounded_full().bg(if on { p.on_accent } else { white() }))
         .on_click(move |_, window, cx| {
             store::update_settings(|s| set(s, !on));
             after_change(id, window, cx);
         })
 }
 
+/// The switch of one entry of the player's gear menu: on = shown. Clicking it hides or shows the entry.
+fn player_menu_switch(item: &'static str, on: bool, cx: &App) -> impl IntoElement {
+    let p = pal(cx);
+    div()
+        .id(SharedString::from(format!("pm-{item}")))
+        .flex_none()
+        .relative()
+        .w(sc(40.))
+        .h(sc(22.))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(if on { p.accent } else { p.hover })
+        .child(div().absolute().top(sc(3.)).left(if on { sc(21.) } else { sc(3.) }).size(sc(16.)).rounded_full().bg(if on { p.on_accent } else { white() }))
+        .on_click(move |_, window, cx| {
+            store::update_settings(|s| {
+                s.player_menu_hidden.retain(|h| h.as_str() != item);
+                if on {
+                    s.player_menu_hidden.push(item.to_string());
+                }
+            });
+            after_change("player-menu", window, cx);
+        })
+}
+
 /// Inline segmented control, for settings with a few (3 or fewer) options.
 fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &str)], cur: T, set: fn(&mut Settings, T), cx: &App) -> Div {
     let p = pal(cx);
-    let mut d = div().flex().flex_none().p(px(3.)).gap(px(2.)).rounded_lg().bg(p.chip);
+    let mut d = div().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(rems(0.625)).bg(p.chip);
     for (i, (v, label)) in options.iter().enumerate() {
         let v2 = v.clone();
         let active = *v == cur;
@@ -375,13 +460,13 @@ fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &s
             div()
                 .id(SharedString::from(format!("{id}-{i}")))
                 .px_3()
-                .h(px(28.))
+                .h(sc(28.))
                 .flex()
                 .items_center()
-                .rounded_md()
+                .rounded(rems(0.5))
                 .cursor_pointer()
                 .text_sm()
-                .when(active, |d| d.bg(p.accent).text_color(white()).font_weight(FontWeight::MEDIUM))
+                .when(active, |d| d.bg(p.accent).text_color(p.on_accent).font_weight(FontWeight::MEDIUM))
                 .when(!active, |d| d.text_color(p.text).hover(move |s| s.bg(p.hover)))
                 .child(t(label).to_string())
                 .on_click(move |_, window, cx| {
@@ -397,7 +482,7 @@ fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &s
 fn accent_swatches(cur: u32, cx: &App) -> Div {
     let p = pal(cx);
     let mut d = div().flex().flex_none().items_center().gap_2();
-    for (c, name) in [(0xff0033u32, "Red"), (0xf0307e, "Pink"), (0xab47bc, "Purple"), (0x3ea6ff, "Blue"), (0x00bfa5, "Teal"), (0x2ba640, "Green"), (0xffa000, "Amber")] {
+    for (c, name) in [(WHITE_ACCENT, "White"), (0xff0033u32, "Red"), (0xf0307e, "Pink"), (0xab47bc, "Purple"), (0x3ea6ff, "Blue"), (0x00bfa5, "Teal"), (0x2ba640, "Green"), (0xffa000, "Amber")] {
         let active = c == cur;
         d = d.child(
             div()
@@ -408,7 +493,7 @@ fn accent_swatches(cur: u32, cx: &App) -> Div {
                 .border_2()
                 .border_color(if active { p.text } else { hsla(0., 0., 0., 0.) })
                 .cursor_pointer()
-                .child(div().size_full().rounded_full().bg(rgb(c)).flex().items_center().justify_center().when(active, |d| d.child(icon("check").size_3().text_color(white()))))
+                .child(div().size_full().rounded_full().bg(rgb(c)).flex().items_center().justify_center().when(active, |d| d.child(icon("check").size_3().text_color(if c == WHITE_ACCENT { rgb(0x111113).into() } else { white() }))))
                 .on_click(move |_, window, cx| {
                     store::update_settings(|s| s.accent = c);
                     after_change("accent", window, cx);
@@ -421,7 +506,7 @@ fn accent_swatches(cur: u32, cx: &App) -> Div {
 
 fn text_field(st: &Entity<InputState>, w: f32, cx: &App) -> impl IntoElement {
     let p = pal(cx);
-    div().w(px(w)).px_3().py_1().rounded_lg().border_1().border_color(p.border).bg(p.bg).child(Input::new(st).appearance(false))
+    div().w(sc(w)).px_3().py_1().rounded_lg().border_1().border_color(p.border).bg(p.bg).child(Input::new(st).appearance(false))
 }
 
 impl SettingsPage {
@@ -529,7 +614,7 @@ impl SettingsPage {
     fn select<T: Clone + 'static>(&self, id: &'static str, label: String, width: f32, items: Vec<(String, String, bool, T)>, set: fn(&mut Settings, T), cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let open = self.open_dd == Some(id);
-        let mut el = div().relative().flex_none().w(px(width)).child(
+        let mut el = div().relative().flex_none().w(sc(width)).child(
             div()
                 .id(id)
                 .flex()
@@ -608,7 +693,7 @@ impl SettingsPage {
             // height, so in either case the list sits just beside the button.
             el = el.child(
                 div().absolute().top_0().left_0().w_full().child(
-                    deferred(anchored().child(div().w(px(width)).pt(px(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
+                    deferred(anchored().child(div().w(sc(width)).pt(sc(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
                         .with_priority(5),
                 ),
             );
@@ -743,16 +828,34 @@ impl SettingsPage {
         } else {
             account.map(|a| a.name).unwrap_or_else(|| t("Personal recommendations, subscriptions, likes and history").into())
         };
-        // 50–150% in 5% steps (21 values), shared with Ctrl + + / - / 0
-        let scale_options: Vec<(f32, String)> = (0..=20)
-            .map(|i| {
-                let percent = 50 + i * 5;
-                (percent as f32 / 100.0, format!("{percent}%"))
-            })
-            .collect();
-        let scale_refs: Vec<(f32, &str)> = scale_options.iter().map(|(v, l)| (*v, l.as_str())).collect();
-        card(cx)
-            .child(row_text(t("YouTube account"), &account_desc, account_ctl, cx))
+        // "Automatic", then 50–150% in 5% steps (shared with Ctrl + + / - / 0)
+        let mut scale_items: Vec<(String, String, bool, f32)> = vec![(t("Automatic").to_string(), String::new(), s.ui_scale_auto, -1.0)];
+        for i in 0..=20 {
+            let percent = 50 + i * 5;
+            let v = percent as f32 / 100.0;
+            scale_items.push((format!("{percent}%"), String::new(), !s.ui_scale_auto && (s.ui_scale - v).abs() < 0.001, v));
+        }
+        let shown = (s.ui_scale * 100.0).round() as i32;
+        let scale_label = if s.ui_scale_auto { t("Automatic").to_string() } else { format!("{shown}%") };
+        let scale_ctl = self.select(
+            "scale",
+            scale_label,
+            200.,
+            scale_items,
+            |s, v: f32| {
+                if v < 0.0 {
+                    s.ui_scale_auto = true;
+                } else {
+                    s.ui_scale_auto = false;
+                    s.ui_scale = v;
+                }
+            },
+            cx,
+        );
+        let mut page = div().flex().flex_col().gap_6();
+        let before = HITS.with(|h| h.get());
+        let g_account = card(cx)
+            .child(row_text_i(Some("circle-user"), t("YouTube account"), &account_desc, account_ctl, cx))
             .child({
                 let (desc, ctl) = if incognito {
                     let desc = match crate::api::web::stored_account_name().filter(|_| crate::api::web::has_stored_session()) {
@@ -784,18 +887,29 @@ impl SettingsPage {
                         ),
                     }
                 };
-                row("YouTube watch history", &desc, ctl, cx)
-            })
-            .child(row(
+                row_i("history", "YouTube watch history", &desc, ctl, cx)
+            });
+        page = group(page, "Account", before, g_account, cx);
+        let before = HITS.with(|h| h.get());
+        let g_look = card(cx)
+            .child(row_i("languages", 
                 "App language",
                 "",
                 self.app_language(s.app_language, cx),
                 cx,
             ))
-            .child(row("Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
-            .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
-            .child(row("Start page", "", self.choice("start", &[("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History")], s.start_page.clone(), |s, v| s.start_page = v, cx), cx))
-            .child(row(
+            .child(row_i("palette", "Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
+            .child(row_i("palette", "Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
+            .child(row_i("maximize-2", "Interface size", "Automatic follows the size of the window", scale_ctl, cx))
+            .child(row_i("sliders-horizontal", "Density", "", self.choice("density", &[("compact".to_string(), "Compact"), ("default".to_string(), "Default"), ("comfortable".to_string(), "Comfortable")], s.density.clone(), |s, v| s.density = v, cx), cx))
+            .child(row_i("maximize-2", "Thumbnail corners", "", self.choice("radius", &[(0.0f32, "Square"), (6.0, "Small"), (12.0, "Rounded"), (18.0, "Large")], s.thumb_radius, |s, v| s.thumb_radius = v, cx), cx))
+            .child(row_i("list-video", "Up next thumbnail size", "", self.choice("up-next-thumbnail-size", store::UP_NEXT_THUMBNAIL_SIZES, s.up_next_thumbnail_width, |s, v| s.up_next_thumbnail_width = v, cx), cx))
+            .child(row_i("list-video", "Grid columns", "", self.choice("cols", &[(0u32, "Auto"), (3, "3"), (4, "4"), (5, "5"), (6, "6")], s.grid_columns, |s, v| s.grid_columns = v, cx), cx));
+        page = group(page, "Appearance", before, g_look, cx);
+        let before = HITS.with(|h| h.get());
+        let g_home = card(cx)
+            .child(row_i("house", "Start page", "", self.choice("start", &[("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History")], s.start_page.clone(), |s, v| s.start_page = v, cx), cx))
+            .child(row_i("tv", 
                 "Cast over LAN",
                 crate::lan_cast::url(cx).unwrap_or("Send a YouTube link from your phone"),
                 if let Some(url) = crate::lan_cast::url(cx).map(str::to_owned) {
@@ -824,50 +938,50 @@ impl SettingsPage {
                 },
                 cx,
             ))
-            .child(row("Interface size", "", self.choice("scale", &scale_refs, s.ui_scale, |s, v| s.ui_scale = v, cx), cx))
-            .child(row(
+            .child(row_i("circle-play", "Play videos on hover", "Muted preview when the pointer rests on a thumbnail", switch("hovp", s.hover_preview, |s, v| s.hover_preview = v, cx), cx))
+            .child(row_i("network", "Region", "Trending, Explore and search results", self.dropdown("dd-region", crate::locale::REGIONS, s.region.clone(), |s, v| s.region = v, cx), cx))
+            .child(row_i("languages", "YouTube language", "Titles, dates and YouTube's text", self.dropdown("dd-lang", crate::locale::LANGUAGES, s.language.clone(), |s, v| s.language = v, cx), cx))
+            .child(row_i("pencil", 
+                "Original video titles",
+                "Use the creator's title when you open a video",
+                switch("original-video-titles", s.original_video_titles, |s, v| s.original_video_titles = v, cx),
+                cx,
+            ));
+        page = group(page, "Start & network", before, g_home, cx);
+        let before = HITS.with(|h| h.get());
+        let g_behavior = card(cx)
+            .child(row_i("sliders-horizontal", 
                 "Always show scrollbars",
                 "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll",
                 switch("sbar", s.always_scrollbars, |s, v| s.always_scrollbars = v, cx),
                 cx,
             ))
-            .child(row(
+            .child(row_i("zap", 
                 "Smooth scrolling",
                 "Glide the page after each mouse-wheel notch or scroll key. Turn off if the motion is uncomfortable",
                 switch("smooth-scroll", s.smooth_scrolling, set_smooth_scrolling, cx),
                 cx,
             ))
-            .child(row(
+            .child(row_i("wrench", 
                 "Middle-click autoscroll",
                 "Hold the middle button and move the pointer to scroll, then release to stop. You can also middle-click to start and click again to stop.",
                 switch("middle-click-scroll", s.middle_click_scroll, |s, v| s.middle_click_scroll = v, cx),
                 cx,
             ))
-            .child(row(
+            .child(row_i("list-video", 
                 "Always show tab bar",
                 "Keep the tab bar visible even when only one tab is open",
                 switch("tbar", s.always_show_tab_bar, |s, v| s.always_show_tab_bar = v, cx),
                 cx,
             ))
-            .when(cfg!(windows), |card| card.child(row(
+            .when(cfg!(windows), |card| card.child(row_i("picture-in-picture", 
                 "Minimize to tray",
                 "Keep Stream Tube open in the Windows notification area when you minimize or close it",
                 switch("minimize-to-tray", s.minimize_to_tray, |s, v| s.minimize_to_tray = v, cx),
                 cx,
-            )))
-            .child(row("Density", "", self.choice("density", &[("compact".to_string(), "Compact"), ("default".to_string(), "Default"), ("comfortable".to_string(), "Comfortable")], s.density.clone(), |s, v| s.density = v, cx), cx))
-            .child(row("Thumbnail corners", "", self.choice("radius", &[(0.0f32, "Square"), (6.0, "Small"), (12.0, "Rounded"), (18.0, "Large")], s.thumb_radius, |s, v| s.thumb_radius = v, cx), cx))
-            .child(row("Up next thumbnail size", "", self.choice("up-next-thumbnail-size", store::UP_NEXT_THUMBNAIL_SIZES, s.up_next_thumbnail_width, |s, v| s.up_next_thumbnail_width = v, cx), cx))
-            .child(row("Grid columns", "", self.choice("cols", &[(0u32, "Auto"), (3, "3"), (4, "4"), (5, "5"), (6, "6")], s.grid_columns, |s, v| s.grid_columns = v, cx), cx))
-            .child(row("Play videos on hover", "Muted preview when the pointer rests on a thumbnail", switch("hovp", s.hover_preview, |s, v| s.hover_preview = v, cx), cx))
-            .child(row("Region", "Trending, Explore and search results", self.dropdown("dd-region", crate::locale::REGIONS, s.region.clone(), |s, v| s.region = v, cx), cx))
-            .child(row("YouTube language", "Titles, dates and YouTube's text", self.dropdown("dd-lang", crate::locale::LANGUAGES, s.language.clone(), |s, v| s.language = v, cx), cx))
-            .child(row(
-                "Original video titles",
-                "Use the creator's title when you open a video",
-                switch("original-video-titles", s.original_video_titles, |s, v| s.original_video_titles = v, cx),
-                cx,
-            ))
+            )));
+        page = group(page, "Behavior", before, g_behavior, cx);
+        page
     }
 
     fn player(&self, cx: &mut Context<Self>) -> Div {
@@ -1061,12 +1175,147 @@ impl SettingsPage {
             .gap_6()
             .child(self.sb_stats_card(cx))
             .child(c)
-            .child(
-                card(cx)
-                    .child(row("DeArrow titles", "", switch("dat", s.dearrow_titles, |s, v| s.dearrow_titles = v, cx), cx))
-                    .child(row("DeArrow thumbnails", "", switch("dath", s.dearrow_thumbnails, |s, v| s.dearrow_thumbnails = v, cx), cx))
-                    .child(row("Return YouTube Dislike", "", switch("ryd", s.ryd, |s, v| s.ryd = v, cx), cx)),
-            )
+            .child(card(cx).child(row("Return YouTube Dislike", "", switch("ryd", s.ryd, |s, v| s.ryd = v, cx), cx)))
+    }
+
+    /// DeArrow: crowd-sourced titles and thumbnails.
+    fn dearrow(&self, cx: &mut Context<Self>) -> Div {
+        let s = store::settings_snapshot();
+        div().flex().flex_col().gap_6().child(
+            card(cx)
+                .child(row_i("pencil", "DeArrow titles", "", switch("dat", s.dearrow_titles, |s, v| s.dearrow_titles = v, cx), cx))
+                .child(row_i("dearrow", "DeArrow thumbnails", "", switch("dath", s.dearrow_thumbnails, |s, v| s.dearrow_thumbnails = v, cx), cx)),
+        )
+    }
+
+    /// Keyboard shortcuts and controller buttons: each one can be changed.
+    fn shortcuts(&self, cx: &mut Context<Self>) -> Div {
+        let p = pal(cx);
+        let s = store::settings_snapshot();
+        let mut page = div().flex().flex_col().gap_6().child(
+            div().text_sm().text_color(p.text2).child(t("Click a shortcut, then press the new key. Esc cancels.").to_string()),
+        );
+
+        let before = HITS.with(|h| h.get());
+        let mut kb = card(cx);
+        for a in crate::keymap::ACTIONS {
+            let id = a.id;
+            let chord = crate::keymap::effective(id, &s.shortcuts);
+            let changed = chord != a.default;
+            let waiting = self.capture_for == Some(id);
+            let key_btn = div()
+                .id(SharedString::from(format!("kb-{id}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .min_w(sc(110.))
+                .h(sc(32.))
+                .px_3()
+                .rounded(rems(0.5))
+                .border_1()
+                .border_color(if waiting { p.accent } else { p.border })
+                .bg(if waiting { p.accent.opacity(0.14) } else { p.bg })
+                .cursor_pointer()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text)
+                .hover(move |s| s.bg(p.hover))
+                .child(if waiting { t("Press a key…").to_string() } else { crate::keymap::display(&chord) })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.capture_for = Some(id);
+                    crate::keymap::set_capturing(true);
+                    cx.notify();
+                }));
+            let reset = icon_button(SharedString::from(format!("kb-reset-{id}")), "rotate-cw", cx).size_8().on_click(move |_, window, cx| {
+                crate::keymap::reset_binding(id);
+                after_change("shortcuts", window, cx);
+            });
+            let ctl = div().flex().items_center().gap_2().when(changed, |d| d.child(reset)).child(key_btn);
+            kb = kb.child(row_i(a.icon, a.label, "", ctl, cx));
+        }
+        page = group(page, "Keyboard", before, kb, cx);
+
+        let before = HITS.with(|h| h.get());
+        let mut gp = card(cx).child(row_i(
+            "gamepad",
+            "Enable controller",
+            if crate::gamepad::SUPPORTED {
+                "Xbox and other XInput controllers. PlayStation controllers work through Steam Input or DS4Windows"
+            } else {
+                "Controllers are only supported on Windows"
+            },
+            switch("gp-on", s.gamepad_enabled, |s, v| s.gamepad_enabled = v, cx),
+            cx,
+        ));
+        if crate::gamepad::SUPPORTED {
+            for (n, (button, label)) in crate::gamepad::BUTTONS.iter().enumerate() {
+                let current = crate::gamepad::action_for(button, &s.gamepad_map);
+                let mut items: Vec<(String, String, bool, (String, String))> =
+                    vec![(t("Do nothing").to_string(), String::new(), current == "none", (button.to_string(), "none".to_string()))];
+                for a in crate::keymap::ACTIONS {
+                    items.push((t(a.label).to_string(), String::new(), current == a.id, (button.to_string(), a.id.to_string())));
+                }
+                let shown = crate::keymap::ACTIONS
+                    .iter()
+                    .find(|a| a.id == current)
+                    .map(|a| t(a.label).to_string())
+                    .unwrap_or_else(|| t("Do nothing").to_string());
+                let ctl = self.select(
+                    GAMEPAD_IDS[n],
+                    shown,
+                    240.,
+                    items,
+                    |s, (b, a): (String, String)| {
+                        s.gamepad_map.retain(|(x, _)| *x != b);
+                        if crate::gamepad::default_action(&b) != a {
+                            s.gamepad_map.push((b, a));
+                        }
+                    },
+                    cx,
+                );
+                gp = gp.child(row_i("gamepad", label, "", ctl, cx));
+            }
+        }
+        page = group(page, "Controller", before, gp, cx);
+
+        page.child(card(cx).child(row_i(
+            "rotate-cw",
+            "Restore defaults",
+            "Every shortcut and controller button goes back to how it came",
+            pill("kb-reset-all", Some("rotate-cw"), "Restore", cx).on_click(|_, window, cx| {
+                crate::keymap::reset_all();
+                store::update_settings(|s| s.gamepad_map.clear());
+                after_change("shortcuts", window, cx);
+            }),
+            cx,
+        )))
+    }
+
+    /// Which entries the gear menu of the video player shows.
+    fn player_menu(&self, cx: &mut Context<Self>) -> Div {
+        let p = pal(cx);
+        let s = store::settings_snapshot();
+        let mut list = card(cx);
+        for &(id, label, ic) in store::PLAYER_MENU_ITEMS {
+            let on = !s.player_menu_hidden.iter().any(|h| h.as_str() == id);
+            list = list.child(row_i(ic, label, "", player_menu_switch(id, on, cx), cx));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(div().text_sm().text_color(p.text2).child(t("Choose which options appear when you click the gear on a video").to_string()))
+            .child(list)
+            .child(card(cx).child(row_i(
+                "rotate-cw",
+                "Restore defaults",
+                "Show every option again",
+                pill("pm-reset", Some("rotate-cw"), "Restore", cx).on_click(|_, window, cx| {
+                    store::update_settings(|s| s.player_menu_hidden.clear());
+                    after_change("player-menu", window, cx);
+                }),
+                cx,
+            )))
     }
 
     /// Contribution stats for the private ID, like the extension's popup.
@@ -1114,7 +1363,7 @@ impl SettingsPage {
                             .text_color(p.text)
                             .child(icon("shield-check").size_4().text_color(p.accent))
                             .child(if u.user_name.is_empty() { t("Your contributions").to_string() } else { tf!("{0}, your contributions", u.user_name) })
-                            .when(u.vip, |d| d.child(div().px_2().rounded_full().bg(p.accent).text_xs().text_color(white()).child("VIP"))),
+                            .when(u.vip, |d| d.child(div().px_2().rounded_full().bg(p.accent).text_xs().text_color(p.on_accent).child("VIP"))),
                     )
                     .child(
                         div()
@@ -1229,7 +1478,7 @@ impl SettingsPage {
             )
             .child(
                 card(cx)
-                    .child(row("Blocked keywords", "", div().border_b_1().border_color(p.border).w(px(280.)).child(Input::new(&self.keyword).appearance(false)), cx))
+                    .child(row("Blocked keywords", "", div().border_b_1().border_color(p.border).w(sc(280.)).child(Input::new(&self.keyword).appearance(false)), cx))
                     .child(div().py_3().child(kw)),
             )
             .child(
@@ -1530,6 +1779,19 @@ fn export_button(id: &'static str, name: &'static str, kind: ExportKind, cx: &Ap
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // a key was pressed while a shortcut waited for its new key (Esc cancels)
+        if let Some(chord) = crate::keymap::take_captured() {
+            if let Some(id) = self.capture_for.take() {
+                if chord != "escape" {
+                    crate::keymap::set_binding(id, &chord);
+                }
+            }
+            crate::keymap::set_capturing(false);
+        }
+        if self.capture_for.is_some() && (!crate::keymap::capturing() || !matches!(self.section, Section::Shortcuts)) {
+            self.capture_for = None;
+            crate::keymap::set_capturing(false);
+        }
         localize_placeholder(&self.search, "Search settings", window, cx);
         localize_placeholder(&self.keyword, "Add a keyword and press Enter", window, cx);
         for (_, source, input) in &self.inputs {
@@ -1544,7 +1806,7 @@ impl Render for SettingsPage {
         let p = pal(cx);
         let query = settings_search_text(self.search.read(cx).value().trim());
         QUERY.with(|q| *q.borrow_mut() = query.clone());
-        let mut nav = div().flex().flex_col().gap_1().w(px(240.)).flex_none().child(
+        let mut nav = div().flex().flex_col().gap_1().w(sc(240.)).flex_none().child(
             div()
                 .flex()
                 .items_center()
@@ -1552,7 +1814,7 @@ impl Render for SettingsPage {
                 .mb_3()
                 .px_3()
                 .h_9()
-                .rounded_full()
+                .rounded(rems(0.625))
                 .border_1()
                 .border_color(p.border)
                 .bg(p.bg)
@@ -1570,13 +1832,13 @@ impl Render for SettingsPage {
                     .gap_3()
                     .px_3()
                     .h_10()
-                    .rounded_lg()
+                    .rounded(rems(0.625))
                     .cursor_pointer()
                     .text_sm()
-                    .text_color(p.text)
+                    .text_color(if active { p.text } else { p.text2 })
                     .when(active, |d| d.bg(p.chip).font_weight(FontWeight::SEMIBOLD))
                     .hover(move |s| s.bg(p.hover))
-                    .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
+                    .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text2 }))
                     .child(t(name).to_string())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.section = sec;
@@ -1587,9 +1849,12 @@ impl Render for SettingsPage {
         let render_section = |this: &Self, sec: Section, cx: &mut Context<Self>| match sec {
             Section::General => this.general(cx),
             Section::Player => this.player(cx),
+            Section::PlayerMenu => this.player_menu(cx),
+            Section::Shortcuts => this.shortcuts(cx),
             Section::Premium => this.premium(cx),
             Section::Tweaks => this.tweaks(cx),
             Section::SponsorBlock => this.sponsorblock(cx),
+            Section::DeArrow => this.dearrow(cx),
             Section::Content => this.content(cx),
             Section::Subscriptions => this.subscriptions(cx),
             Section::Privacy => this.privacy(cx),
@@ -1615,18 +1880,19 @@ impl Render for SettingsPage {
                 all = all.child(div().text_sm().text_color(p.text2).child(t("No settings match your search")));
             }
             QUERY.with(|q| q.borrow_mut().clear());
-            return page_scroll("settings-scroll", &self.scroll).child(
-                div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
-                    div().flex().flex_col().gap_4().flex_1().max_w(px(860.)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
-                ),
-            );
+            return settings_layout(nav, page_scroll("settings-scroll", &self.scroll).child(
+                div().flex().flex_col().gap_4().pb_24().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
+            ));
         }
         let content = match self.section {
             Section::General => self.general(cx),
             Section::Player => self.player(cx),
+            Section::PlayerMenu => self.player_menu(cx),
+            Section::Shortcuts => self.shortcuts(cx),
             Section::Premium => self.premium(cx),
             Section::Tweaks => self.tweaks(cx),
             Section::SponsorBlock => self.sponsorblock(cx),
+            Section::DeArrow => self.dearrow(cx),
             Section::Content => self.content(cx),
             Section::Subscriptions => self.subscriptions(cx),
             Section::Privacy => self.privacy(cx),
@@ -1636,19 +1902,24 @@ impl Render for SettingsPage {
             Section::About => self.about(cx),
         };
         let title = SECTIONS.iter().find(|s| s.0 == self.section).map(|s| t(s.1)).unwrap_or("");
-        page_scroll("settings-scroll", &self.scroll).child(
-            div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .flex_1().max_w(px(860.))
-                    .min_w_0()
-                    .child(section_title(title, cx).text_2xl())
-                    .child(content),
-            ),
-        )
+        settings_layout(nav, page_scroll("settings-scroll", &self.scroll).child(
+            div().flex().flex_col().gap_4().pb_24().child(section_title(title, cx).text_2xl()).child(content),
+        ))
     }
+}
+
+/// The settings page: the menu on the left and the options on the right, each scrolling on
+/// its own (scrolling one never moves the other).
+fn settings_layout(nav: Div, content: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .justify_center()
+        .gap_8()
+        .px_6()
+        .pt_6()
+        .size_full()
+        .child(div().id("settings-nav").flex_none().h_full().overflow_y_scroll().pb_6().child(nav))
+        .child(div().flex_1().max_w(sc(860.)).min_w_0().h_full().child(content))
 }
 
 /// "Downloading… 42%" with a bar, shown in place of a tool's Get button.
@@ -1663,7 +1934,7 @@ fn fetch_progress(id: &'static str, f: crate::downloads::ToolFetch, cx: &App) ->
         .flex()
         .flex_col()
         .gap_1()
-        .w(px(180.))
+        .w(sc(180.))
         .child(div().text_sm().text_color(p.text2).child(label))
         .child(div().h(px(4.)).w_full().rounded_full().bg(p.hover).child(div().h_full().w(relative(frac)).rounded_full().bg(p.accent)))
         .into_any_element()

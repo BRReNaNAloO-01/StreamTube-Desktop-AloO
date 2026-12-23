@@ -288,7 +288,7 @@ impl Render for HistoryPage {
                 _ => {}
             }
         }
-        let width = content_width(cx).min(px(1100.));
+        let width = content_width(cx).min(sc(1280.));
         let signed_in = self.account.is_some();
         let mut tabs = div().flex().gap_2();
         let tab_defs: Vec<(HistTab, &str)> = if signed_in {
@@ -322,7 +322,7 @@ impl Render for HistoryPage {
                     .flex()
                     .items_start()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(video_row(&h.video, px(246.), cx)))
+                    .child(div().flex_1().min_w_0().child(video_row(&h.video, sc(246.), cx)))
                     .child(icon_button(SharedString::from(format!("hx-{}", h.video.id)), "x", cx).on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         store::history_remove(&id);
@@ -341,9 +341,14 @@ impl Render for HistoryPage {
         let side = div()
             .flex()
             .flex_col()
-            .gap_4()
-            .w(px(320.))
+            .gap_3()
+            .w(sc(340.))
             .flex_none()
+            .p_4()
+            .rounded_xl()
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
             .child(div().flex().items_center().gap_2().border_b_1().border_color(p.border).pb_1().child(icon("search").size_4().text_color(p.text2)).child(Input::new(&self.filter).appearance(false).cleanable(true)))
             .child(
                 pill("h-clear", Some("trash-2"), "Clear all watch history", cx).on_click(|_, window, cx| {
@@ -367,19 +372,39 @@ impl Render for HistoryPage {
                     cx.notify();
                 })),
             );
-        page_scroll("hist-scroll", &self.scroll).child(
-            div().flex().justify_center().px_6().pt_6().pb_24().child(
+        div()
+            .size_full()
+            .flex()
+            .justify_center()
+            .px_6()
+            .pt_6()
+            .child(
                 div()
                     .w(width)
+                    .h_full()
                     .flex()
                     .flex_col()
                     .gap_4()
                     .child(section_title(translate("History"), cx).text_3xl())
                     .child(tabs)
-                    .child(div().flex().gap_8().child(list).child(side)),
-            ),
-        )
-        .into_any_element()
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_6()
+                            .flex_1()
+                            .min_h_0()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .child(page_scroll("hist-scroll", &self.scroll).child(div().flex().pb_24().child(list))),
+                            )
+                            .child(side),
+                    ),
+            )
+            .into_any_element()
     }
 }
 

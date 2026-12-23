@@ -851,7 +851,7 @@ impl ShortsPage {
         div()
             .flex()
             .flex_col()
-            .w(px(380.))
+            .w(sc(380.))
             .h(h)
             .rounded_xl()
             .overflow_hidden()

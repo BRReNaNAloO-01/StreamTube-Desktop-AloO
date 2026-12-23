@@ -49,8 +49,8 @@ impl Render for DownloadsPage {
                         div()
                             .id(SharedString::from(format!("dlt-{id}")))
                             .flex_none()
-                            .w(px(160.))
-                            .h(px(90.))
+                            .w(sc(160.))
+                            .h(sc(90.))
                             .overflow_hidden()
                             .cursor_pointer()
                             .on_click(move |_, window, cx| navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx))
@@ -87,7 +87,7 @@ impl Render for DownloadsPage {
         page_scroll("dl-scroll", &self.scroll).child(
             div().flex().justify_center().px_6().pt_6().pb_24().child(
                 div()
-                    .w(px(900.))
+                    .w(sc(900.))
                     .flex()
                     .flex_col()
                     .gap_4()

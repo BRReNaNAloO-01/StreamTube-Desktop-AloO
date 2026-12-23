@@ -15,6 +15,40 @@ pub const UI_SCALE_MIN: f32 = 0.5;
 pub const UI_SCALE_MAX: f32 = 1.5;
 pub const UI_SCALE_STEP: f32 = 0.05;
 pub const UI_SCALE_DEFAULT: f32 = 1.0;
+/// The smallest scale "Automatic" picks (small windows get this and no less).
+pub const AUTO_SCALE_MIN: f32 = 0.85;
+
+/// The interface scale "Automatic" picks for a window of this size (logical pixels).
+/// The app is laid out for a window about 1280x693 at 100%, so a maximized window on a
+/// 1080p screen (1920x1040) gets 150% and a window of that size gets 100%; in between it
+/// moves in `UI_SCALE_STEP` steps, never below `AUTO_SCALE_MIN` nor above `UI_SCALE_MAX`.
+pub fn auto_ui_scale(width: f32, height: f32) -> f32 {
+    if !(width > 0.0 && height > 0.0) {
+        return UI_SCALE_DEFAULT;
+    }
+    let raw = (width / 1280.0).min(height / 693.0);
+    let snapped = (raw / UI_SCALE_STEP).round() * UI_SCALE_STEP;
+    ((snapped * 100.0).round() / 100.0).clamp(AUTO_SCALE_MIN, UI_SCALE_MAX)
+}
+
+/// The entries of the player's settings menu that can be turned off in Settings:
+/// (id, label, icon).
+pub const PLAYER_MENU_ITEMS: &[(&str, &str, &str)] = &[
+    ("audio_only", "Audio only (background)", "headphones"),
+    ("equalizer", "Equalizer", "sliders-horizontal"),
+    ("aspect", "Aspect ratio", "ratio"),
+    ("rotation", "Video rotation", "rotate-cw"),
+    ("annotations", "Annotations", "message-square"),
+    ("audio_track", "Audio track", "languages"),
+    ("captions", "Subtitles/CC", "captions"),
+    ("speed", "Playback speed", "gauge"),
+    ("quality", "Quality", "sliders-horizontal"),
+];
+
+/// Whether an entry of the player's settings menu is shown (all are, until turned off).
+pub fn player_menu_shown(id: &str) -> bool {
+    !settings_snapshot().player_menu_hidden.iter().any(|h| h == id)
+}
 
 /// `cur` snapped to the `UI_SCALE_STEP` grid, moved `steps`, clamped to [UI_SCALE_MIN, UI_SCALE_MAX].
 pub fn ui_scale_step(cur: f32, steps: i32) -> f32 {
@@ -141,6 +175,16 @@ pub struct Settings {
     pub external_player: String,
     // appearance / player customization
     pub ui_scale: f32,
+    /// "Automatic" interface size: the scale follows the size of the window
+    pub ui_scale_auto: bool,
+    /// Entries of the player's settings menu turned off in Settings (ids from `PLAYER_MENU_ITEMS`)
+    pub player_menu_hidden: Vec<String>,
+    /// Keys the user changed: (action id, key) - see `keymap::ACTIONS`; "none" turns an action off
+    pub shortcuts: Vec<(String, String)>,
+    /// Game controller input on or off
+    pub gamepad_enabled: bool,
+    /// Controller buttons the user changed: (button id, action id)
+    pub gamepad_map: Vec<(String, String)>,
     pub density: String,
     pub thumb_radius: f32,
     pub caption_size: u32,
@@ -316,6 +360,11 @@ impl Default for Settings {
             download_name: String::new(),
             external_player: String::new(),
             ui_scale: UI_SCALE_DEFAULT,
+            ui_scale_auto: true,
+            player_menu_hidden: Vec::new(),
+            shortcuts: Vec::new(),
+            gamepad_enabled: true,
+            gamepad_map: Vec::new(),
             density: "default".into(),
             thumb_radius: 12.0,
             caption_size: 40,
@@ -1729,6 +1778,16 @@ mod settings_tests {
     }
 
     use super::*;
+
+    #[test]
+    fn auto_ui_scale_follows_the_window_size() {
+        assert_eq!(auto_ui_scale(1920.0, 1040.0), 1.5);
+        assert_eq!(auto_ui_scale(1280.0, 720.0), 1.0);
+        assert_eq!(auto_ui_scale(1600.0, 900.0), 1.25);
+        assert_eq!(auto_ui_scale(3840.0, 2160.0), UI_SCALE_MAX);
+        assert_eq!(auto_ui_scale(700.0, 500.0), AUTO_SCALE_MIN);
+        assert_eq!(auto_ui_scale(0.0, 0.0), UI_SCALE_DEFAULT);
+    }
 
     #[test]
     fn ui_scale_step_snaps_to_grid_and_clamps() {

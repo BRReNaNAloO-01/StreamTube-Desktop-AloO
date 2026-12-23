@@ -395,14 +395,16 @@ impl Render for PlaylistPage {
             .flex_col()
             .flex_none()
             .gap_4()
-            .w(px(360.))
-            .p_6()
+            .w(sc(380.))
+            .p_5()
             .rounded_2xl()
-            .bg(linear_gradient(180., linear_color_stop(p.hover, 0.), linear_color_stop(p.bg, 1.)))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
             .child(
                 div()
                     .w_full()
-                    .h(px(176.))
+                    .h(sc(200.))
                     .rounded(radius)
                     .overflow_hidden()
                     .bg(p.surface)
@@ -449,6 +451,7 @@ impl Render for PlaylistPage {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(icon_button("pl-dl", "download", cx).bg(p.chip).on_click(cx.listener(|this, _, _, cx| {
                         let vids = this.videos.ready().cloned().unwrap_or_default();
@@ -489,16 +492,18 @@ impl Render for PlaylistPage {
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .gap_2()
                     .child(
                         pill("pl-play", Some("play"), "Play all", cx)
-                            .flex_1()
+                            .w_full()
                             .justify_center()
-                            .bg(p.chip_active_bg)
-                            .text_color(p.chip_active_fg)
+                            .bg(p.accent)
+                            .text_color(p.on_accent)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .on_click(cx.listener(|this, _, window, cx| this.play(false, 0, window, cx))),
                     )
-                    .child(pill("pl-shuffle", Some("shuffle"), "Shuffle", cx).flex_1().justify_center().on_click(cx.listener(|this, _, window, cx| this.play(true, 0, window, cx)))),
+                    .child(pill("pl-shuffle", Some("shuffle"), "Shuffle", cx).w_full().justify_center().on_click(cx.listener(|this, _, window, cx| this.play(true, 0, window, cx)))),
             )
             .when_some(self.description.clone().filter(|d| !d.is_empty()), |d, desc| d.child(div().text_xs().text_color(p.text2).child(desc)));
 
@@ -516,10 +521,10 @@ impl Render for PlaylistPage {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .w(px(260.))
+                            .w(sc(260.))
                             .px_3()
                             .h_8()
-                            .rounded_full()
+                            .rounded(rems(0.625))
                             .bg(p.chip)
                             .child(icon("search").size_4().text_color(p.text2))
                             .child(div().flex_1().child(gpui_kit::component::input::Input::new(f).appearance(false).cleanable(true))),
@@ -605,6 +610,21 @@ impl Render for PlaylistPage {
                 col.into_any_element()
             }
         };
-        page_scroll("pl-scroll", &self.scroll).child(div().flex().items_start().gap_6().px_6().pt_6().pb_24().child(header).child(list))
+        // the playlist's card stays in place while the videos scroll beside it
+        div()
+            .size_full()
+            .flex()
+            .items_start()
+            .gap_6()
+            .px_6()
+            .pt_6()
+            .child(div().id("pl-side").flex_none().h_full().overflow_y_scroll().pb_6().child(header))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(page_scroll("pl-scroll", &self.scroll).child(div().flex().pb_24().child(list))),
+            )
     }
 }

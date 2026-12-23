@@ -296,7 +296,7 @@ impl Render for ChannelPage {
                                         .flex()
                                         .flex_col()
                                         .gap_1()
-                                        .max_w(px(700.))
+                                        .max_w(sc(700.))
                                         .child(div().text_sm().text_color(p.text2).child(if open || !long {
                                             rich_text("ch-about", desc.trim().to_string(), cx)
                                         } else {
@@ -363,7 +363,7 @@ impl Render for ChannelPage {
                 .flex()
                 .items_center()
                 .gap_2()
-                .w(px(220.))
+                .w(sc(220.))
                 .child(icon("search").size_4().text_color(p.text2))
                 .child(Input::new(&self.search).appearance(false).cleanable(true)),
         );

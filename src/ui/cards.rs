@@ -488,11 +488,11 @@ fn menu_button(id: SharedString, menu: impl Fn() -> Vec<MenuItem> + 'static, cx:
         .items_center()
         .justify_center()
         .size_8()
-        .rounded_full()
+        .rounded(rems(0.625))
         .cursor_pointer()
-        .invisible()
-        .group_hover("card", |s| s.visible())
-        .hover(move |s| s.bg(p.hover))
+        .opacity(0.55)
+        .group_hover("card", |s| s.opacity(1.0))
+        .hover(move |s| s.bg(p.hover).opacity(1.0))
         .child(icon("ellipsis-vertical").size_4().text_color(p.text))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |ev, window, cx| {
@@ -781,7 +781,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
 
 /// Compact playlist or queue row with its own menu actions.
 pub fn compact_row_with(v: &VideoItem, active: bool, on_click: Option<Arc<dyn Fn(&mut Window, &mut App)>>, extra: impl Into<MenuExtra>, cx: &mut App) -> AnyElement {
-    compact_row(v, size(px(168.), px(94.)), active, on_click, extra, cx)
+    compact_row(v, size(sc(168.), sc(94.)), active, on_click, extra, cx)
 }
 
 /// A compact row with its thumbnail at `thumb_size`; `extra` items go into the video's menu.

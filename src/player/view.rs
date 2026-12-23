@@ -7,7 +7,7 @@ use crate::api::services;
 use crate::store;
 use crate::ui::app::{Route, UiState, navigate, open_menu};
 use crate::ui::cards::download_menu_items;
-use crate::ui::{icon, icon_button, pal};
+use crate::ui::{icon, icon_button, pal, sc};
 use gpui_kit::*;
 use gpui_kit::prelude::*;
 use std::cell::Cell;
@@ -2712,9 +2712,9 @@ impl PlayerView {
             .id("player-menu")
             .absolute()
             .right_3()
-            .bottom(px(64.))
-            .w(px(300.))
-            .max_h(px(380.))
+            .bottom(sc(64.))
+            .w(sc(300.))
+            .max_h(sc(380.))
             .overflow_y_scroll()
             .py_2()
             .rounded_xl()
@@ -2756,34 +2756,34 @@ impl PlayerView {
                 // first, where youtube.com has Stable Volume; Loop, Stats for nerds and the
                 // rest are in the right-click menu, as on youtube.com.
                 panel = panel
-                    .child(
+                    .when(store::player_menu_shown("audio_only"), |d| d.child(
                         row("m-ao".into(), Some("headphones"), translate("Audio only (background)").into(), Some(translate(if audio_only { "On" } else { "Off" }).into()), false)
                             .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::AudioOnly); cx.notify() })),
-                    )
-                    .child({
+                    ))
+                    .when(store::player_menu_shown("equalizer"), |d| d.child({
                         let cur = translate(crate::player::controller::eq_label(&store::settings_snapshot().eq_preset)).to_string();
                         row("m-eq".into(), Some("sliders-horizontal"), translate("Equalizer").into(), Some(cur), false)
                             .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Equalizer); cx.notify() }))
-                    })
+                    }))
                     .when(!audio_only, |d| {
                         let cur = translate(aspect::label(&store::settings_snapshot().aspect_mode)).to_string();
-                        d.child(row("m-ar".into(), Some("ratio"), translate("Aspect ratio").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Aspect); cx.notify() })))
-                            .child(row("m-rotation".into(), Some("rotate-cw"), translate("Video rotation").into(), Some(format!("{}°", pl.rotation)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Rotation); cx.notify() })))
+                        d.when(store::player_menu_shown("aspect"), |d| d.child(row("m-ar".into(), Some("ratio"), translate("Aspect ratio").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Aspect); cx.notify() }))))
+                            .when(store::player_menu_shown("rotation"), |d| d.child(row("m-rotation".into(), Some("rotate-cw"), translate("Video rotation").into(), Some(format!("{}°", pl.rotation)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Rotation); cx.notify() }))))
                     })
-                    .when(!pl.annotations.is_empty(), |d| {
+                    .when(!pl.annotations.is_empty() && store::player_menu_shown("annotations"), |d| {
                         let on = store::settings_snapshot().annotations;
                         d.child(
                             row("m-ann".into(), Some("message-square"), translate("Annotations").into(), Some(translate(if on { "On" } else { "Off" }).into()), false)
                                 .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Annotations); cx.notify() })),
                         )
                     })
-                    .when(audio_tracks.len() > 1, |d| {
+                    .when(audio_tracks.len() > 1 && store::player_menu_shown("audio_track"), |d| {
                         let cur = pl.audio_track.clone().unwrap_or_else(|| translate("Default").into());
                         d.child(row("m-a".into(), Some("languages"), translate("Audio track").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Audio); cx.notify() })))
                     })
-                    .child(row("m-c".into(), Some("captions"), translate("Subtitles/CC").into(), Some(caption), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Captions); cx.notify() })))
-                    .child(row("m-s".into(), Some("gauge"), translate("Playback speed").into(), Some(speed_label(speed)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Speed); cx.notify() })))
-                    .child(row("m-q".into(), Some("sliders-horizontal"), translate("Quality").into(), Some(q), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Quality); cx.notify() })));
+                    .when(store::player_menu_shown("captions"), |d| d.child(row("m-c".into(), Some("captions"), translate("Subtitles/CC").into(), Some(caption), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Captions); cx.notify() }))))
+                    .when(store::player_menu_shown("speed"), |d| d.child(row("m-s".into(), Some("gauge"), translate("Playback speed").into(), Some(speed_label(speed)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Speed); cx.notify() }))))
+                    .when(store::player_menu_shown("quality"), |d| d.child(row("m-q".into(), Some("sliders-horizontal"), translate("Quality").into(), Some(q), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Quality); cx.notify() }))));
             }
             Menu::Quality => {
                 let cur = pl.quality;

@@ -18,6 +18,11 @@ use std::sync::Arc;
 
 // ───────────────────────── palette ─────────────────────────
 
+/// The "white" choice of accent color (see `Pal::new`).
+pub const WHITE_ACCENT: u32 = 0xf4f4f5;
+
+// Buttons, tabs, filters and other controls share one corner radius: `rems(0.625)`, 10 px at 100%.
+
 #[derive(Clone, Copy)]
 pub struct Pal {
     pub dark: bool,
@@ -30,6 +35,8 @@ pub struct Pal {
     pub text2: Hsla,
     pub text3: Hsla,
     pub accent: Hsla,
+    /// text and icons drawn over an `accent` fill (white, or dark over the white accent)
+    pub on_accent: Hsla,
     pub link: Hsla,
     pub chip: Hsla,
     pub chip_active_bg: Hsla,
@@ -48,6 +55,13 @@ impl Pal {
     }
 
     pub fn new(dark: bool, accent: u32) -> Self {
+        // the white accent: near-white on the dark theme, graphite on the light one,
+        // with the opposite colour on top of it
+        let (accent, on_accent): (u32, u32) = if accent == WHITE_ACCENT {
+            if dark { (WHITE_ACCENT, 0x111113) } else { (0x1f1f21, 0xffffff) }
+        } else {
+            (accent, 0xffffff)
+        };
         if dark {
             Self {
                 dark,
@@ -60,6 +74,7 @@ impl Pal {
                 text2: rgb(0xaaaaaa).into(),
                 text3: rgb(0x717171).into(),
                 accent: rgb(accent).into(),
+                on_accent: rgb(on_accent).into(),
                 link: rgb(0x3ea6ff).into(),
                 chip: rgb(0x272727).into(),
                 chip_active_bg: rgb(0xf1f1f1).into(),
@@ -78,6 +93,7 @@ impl Pal {
                 text2: rgb(0x606060).into(),
                 text3: rgb(0x909090).into(),
                 accent: rgb(accent).into(),
+                on_accent: rgb(on_accent).into(),
                 link: rgb(0x065fd4).into(),
                 chip: rgb(0xf2f2f2).into(),
                 chip_active_bg: rgb(0x0f0f0f).into(),
@@ -281,7 +297,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: &str, cx: &App) -> Stateful<D
         .items_center()
         .justify_center()
         .size_10()
-        .rounded_full()
+        .rounded(rems(0.625))
         .cursor_pointer()
         .text_color(p.text)
         .hover(move |s| s.bg(p.hover))
@@ -303,7 +319,7 @@ pub fn pill(id: impl Into<ElementId>, icon_name: Option<&str>, label: impl Into<
         .gap_2()
         .h_9()
         .px_4()
-        .rounded_full()
+        .rounded(rems(0.625))
         .bg(p.chip)
         .cursor_pointer()
         .text_sm()
@@ -315,20 +331,22 @@ pub fn pill(id: impl Into<ElementId>, icon_name: Option<&str>, label: impl Into<
         .when(!label.is_empty(), |d| d.child(label))
 }
 
-/// Minimal text tab: no fill, a thin underline marks the active one.
+/// A filter chip (categories, the live chat's Top / All): a rounded rectangle like the
+/// tabs and buttons, filled with the accent colour while it is the one picked.
 pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     div()
         .id(id.into())
+        .flex()
         .flex_none()
-        .px_1()
-        .py_1p5()
+        .items_center()
+        .h_8()
+        .px_3()
+        .rounded(rems(0.625))
         .text_sm()
         .cursor_pointer()
-        .border_b_2()
-        .border_color(if active { p.text } else { hsla(0., 0., 0., 0.) })
-        .when(active, |d| d.text_color(p.text).font_weight(FontWeight::MEDIUM))
-        .when(!active, move |d| d.text_color(p.text3).hover(move |s| s.text_color(p.text2)))
+        .when(active, |d| d.bg(p.accent).text_color(p.on_accent).font_weight(FontWeight::MEDIUM))
+        .when(!active, move |d| d.bg(p.chip).text_color(p.text2).hover(move |s| s.bg(p.hover).text_color(p.text)))
         .child(label.into())
 }
 

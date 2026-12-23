@@ -189,7 +189,7 @@ impl SearchPage {
             .flex()
             .flex_col()
             .flex_1()
-            .min_w(px(150.))
+            .min_w(sc(150.))
             .child(div().pb_3().mb_2().border_b_1().border_color(p.border).text_xs().font_weight(FontWeight::BOLD).text_color(p.text).child(t(title).to_uppercase()));
         for (label, v) in options {
             let v = *v;
@@ -308,7 +308,7 @@ impl Render for SearchPage {
                         .flex()
                         .flex_col()
                         .flex_1()
-                        .min_w(px(150.))
+                        .min_w(sc(150.))
                         .child(div().pb_3().mb_2().border_b_1().border_color(p.border).text_xs().font_weight(FontWeight::BOLD).text_color(p.text).child(t("FEATURES")))
                         .child(self.feature("Live", f.live, |f| f.live ^= true, cx))
                         .child(self.feature("4K", f.four_k, |f| f.four_k ^= true, cx))

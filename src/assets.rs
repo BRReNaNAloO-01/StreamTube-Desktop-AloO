@@ -16,6 +16,13 @@ const EXTRA: &[(&str, &str)] = &[
     // easier to tell apart at a glance than the generic bolt and TV icons
     ("icons/shorts.svg", r#"<rect x="6" y="2.5" width="12" height="19" rx="3.5"/><path d="M10.5 9v6l4.5-3z"/>"#),
     ("icons/subscriptions.svg", r#"<path d="M6 4h12M8.5 7.5h7"/><rect x="3" y="11" width="18" height="10" rx="2.5"/><path d="M10.5 14.2v3.6l3.4-1.8z"/>"#),
+    // Settings: the player-menu page, DeArrow, and the drag handle of a list row
+    ("icons/list-checks.svg", r#"<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>"#),
+    ("icons/keyboard.svg", r#"<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/>"#),
+    ("icons/gamepad.svg", r#"<line x1="6" x2="10" y1="12" y2="12"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="15" x2="15.01" y1="13" y2="13"/><line x1="18" x2="18.01" y1="11" y2="11"/><rect width="20" height="12" x="2" y="6" rx="2"/>"#),
+    ("icons/enter-fullscreen.svg", r#"<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>"#),
+    ("icons/exit-fullscreen.svg", r#"<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>"#),
+    ("icons/dearrow.svg", r#"<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M12 8.5v7"/><path d="m8.5 12.5 3.5 3.5 3.5-3.5"/>"#),
     ("icons/fav-star.svg", r#"<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#),
     ("icons/history.svg", r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>"#),
     ("icons/incognito.svg", r#"<path d="M14 18a2 2 0 0 0-4 0"/><path d="m19 11-2.11-6.657a2 2 0 0 0-2.752-1.148l-1.276.61A2 2 0 0 1 12 4H8.5a2 2 0 0 0-1.925 1.456L5 11"/><path d="M2 11h20"/><circle cx="17" cy="18" r="3"/><circle cx="7" cy="18" r="3"/>"#),

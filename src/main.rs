@@ -6,9 +6,11 @@ mod downloads;
 mod feed;
 mod i18n;
 mod idle_inhibit;
+mod gamepad;
 mod import;
 mod incognito;
 mod lan_cast;
+mod keymap;
 mod links;
 mod locale;
 #[cfg(windows)]

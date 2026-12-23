@@ -71,7 +71,7 @@ const COLLAPSED_SIDEBAR_WIDTH: f32 = 64.0;
 /// full menu over the page, as it does on watch pages.
 const RAIL_BELOW: f32 = 1000.0;
 const NO_SIDEBAR_BELOW: f32 = 800.0;
-pub const TAB_BAR_HEIGHT: f32 = 38.0;
+pub const TAB_BAR_HEIGHT: f32 = 44.0;
 
 pub struct AppHandle(pub WeakEntity<AppView>);
 impl Global for AppHandle {}
@@ -383,15 +383,35 @@ pub fn go_back_keep_playing(window: &mut Window, cx: &mut App) {
 }
 
 pub fn toggle_fullscreen(window: &mut Window, cx: &mut App) {
-    window.toggle_fullscreen();
+    let screen_filled = window.is_fullscreen();
     let ui = cx.global_mut::<UiState>();
     if ui.windowed {
         // windowed fullscreen -> real fullscreen, the layout stays the same
         ui.windowed = false;
+        if !screen_filled {
+            window.toggle_fullscreen();
+        }
     } else {
         ui.fullscreen = !ui.fullscreen;
+        // the whole app may already fill the screen (top bar button): then only the layout changes
+        if ui.fullscreen != screen_filled {
+            window.toggle_fullscreen();
+        }
     }
     cx.refresh_windows();
+}
+
+/// The top bar button: the whole app (top bar and sidebar included) fills the screen, taskbar
+/// and all, and goes back.
+pub fn toggle_app_fullscreen(window: &mut Window, cx: &mut App) {
+    let ui = cx.global::<UiState>();
+    if ui.fullscreen || ui.windowed {
+        // the player's full screen is on: leave it
+        exit_fullscreen(window, cx);
+    } else {
+        window.toggle_fullscreen();
+        cx.refresh_windows();
+    }
 }
 
 pub fn toggle_theater_mode(cx: &mut App) {
@@ -534,6 +554,13 @@ impl Global for OpenMenu {}
 #[derive(Default)]
 pub struct MenuWindow(pub Option<AnyWindowHandle>);
 impl Global for MenuWindow {}
+
+/// Where the account menu opens: beside the sidebar and down at the bottom edge of the window
+/// (the menu is pushed up to fit), so it never covers the sidebar's own icons.
+fn account_menu_pos(window: &Window, full_sidebar: bool) -> Point<Pixels> {
+    let side = if full_sidebar { sc(232.) } else { sc(COLLAPSED_SIDEBAR_WIDTH) };
+    point(side + px(8.), window.viewport_size().height)
+}
 
 pub fn open_menu(pos: Point<Pixels>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) {
     cx.set_global(MenuWindow(Some(window.window_handle())));
@@ -686,10 +713,6 @@ fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
             })
             .detach();
         }),
-        MenuItem::new("history", t("History"), |window, cx| navigate(Route::History, window, cx)),
-        MenuItem::new("list-video", t("Playlists"), |window, cx| navigate(Route::Library, window, cx)),
-        MenuItem::new("download", t("Downloads"), |window, cx| navigate(Route::Downloads, window, cx)),
-        MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
         MenuItem::new("refresh-cw", t("Sync subscriptions"), |_, cx| {
             cx.spawn(async move |cx| {
                 let res = blocking(crate::api::auth::sync_subscriptions).await;
@@ -1800,6 +1823,7 @@ impl AppView {
         if independent_tab_playback { first.player = Some(p.clone()); }
         tabs.push(first);
         next_tab_id += 1;
+        Self::start_gamepad(cx);
         Self {
             tabs,
             active_tab,
@@ -2679,7 +2703,7 @@ impl AppView {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(TAB_BAR_HEIGHT))
+            .h(sc(TAB_BAR_HEIGHT))
             .px_3()
             .bg(p.bg)
             .border_b_1()
@@ -2698,11 +2722,13 @@ impl AppView {
                     .flex_none()
                     .items_center()
                     .gap_2()
-                    .h(px(30.))
+                    .h(sc(32.))
                     .pl_3()
                     .pr_1()
-                    .w(if pinned { px(160.) } else { px(200.) })
-                    .rounded_lg()
+                    .w(if pinned { sc(160.) } else { sc(200.) })
+                    .rounded(rems(0.625))
+                    .border_1()
+                    .border_color(if active { p.border } else { hsla(0., 0., 0., 0.) })
                     .cursor_pointer()
                     .when(active, |d| d.bg(p.surface2))
                     .when(!active, |d| d.hover(|d| d.bg(p.hover)))
@@ -2804,12 +2830,56 @@ impl AppView {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(30.))
-                .rounded_lg()
+                .size(sc(32.))
+                .rounded(rems(0.625))
                 .cursor_pointer()
                 .hover(|d| d.bg(p.hover))
                 .child(icon("plus").size_4().text_color(p.text2))
                 .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
+        );
+        // the list of every tab, for when they don't all fit in the strip
+        let count = self.tabs.len();
+        strip = strip.child(div().flex_1().min_w_0()).child(
+            div()
+                .id("tabs-all")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .h(sc(28.))
+                .px_2()
+                .rounded(rems(0.5))
+                .border_1()
+                .border_color(p.border)
+                .cursor_pointer()
+                .text_xs()
+                .text_color(p.text2)
+                .hover(|d| d.bg(p.hover))
+                .child(count.to_string())
+                .child(icon("chevron-down").size_3p5().text_color(p.text2))
+                .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                    let items: Vec<MenuItem> = this
+                        .tabs
+                        .iter()
+                        .enumerate()
+                        .map(|(i, tab)| {
+                            let route = if i == this.active_tab { this.route.clone() } else { tab.route.clone() };
+                            let label = Self::tab_label(&route, tab.player.as_ref(), cx);
+                            let id = tab.id;
+                            MenuItem::new(Self::tab_icon(&route), label, move |window, cx| {
+                                if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                                    app.update(cx, |a, cx| {
+                                        if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
+                                            a.switch_tab(idx, window, cx);
+                                        }
+                                    });
+                                }
+                            })
+                            .checked(i == this.active_tab)
+                        })
+                        .collect();
+                    open_menu(ev.position(), items, window, cx);
+                })),
         );
         Some(strip.into_any_element())
     }
@@ -3030,7 +3100,7 @@ impl AppView {
                         .bg(p.accent)
                         .text_size(px(10.))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(white())
+                        .text_color(p.on_accent)
                         .child(active.to_string())
                         .with_animation(
                             SharedString::from(format!("dl-badge-{active}")),
@@ -3067,7 +3137,7 @@ impl AppView {
                 .hover(move |s| s.bg(p.hover))
                 .child(icon(ic).size_4().text_color(p.text2))
         };
-        let mut list = div().id("dlp-list").flex().flex_col().max_h(px(420.)).overflow_y_scroll().py_1();
+        let mut list = div().id("dlp-list").flex().flex_col().max_h(sc(420.)).overflow_y_scroll().py_1();
         if jobs.is_empty() {
             list = list.child(
                 div()
@@ -3115,8 +3185,8 @@ impl AppView {
                 .child(
                     div()
                         .flex_none()
-                        .w(px(72.))
-                        .h(px(40.))
+                        .w(sc(72.))
+                        .h(sc(40.))
                         .rounded(radius)
                         .overflow_hidden()
                         .bg(p.chip)
@@ -3201,7 +3271,7 @@ impl AppView {
                             .absolute()
                             .top(px(52.))
                             .right(px(150.))
-                            .w(px(400.))
+                            .w(sc(400.))
                             .rounded_xl()
                             .bg(p.surface2)
                             .border_1()
@@ -3264,7 +3334,7 @@ impl AppView {
     }
 
     fn on_key_up(&mut self, ev: &KeyUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if ev.keystroke.key != "space" || !std::mem::take(&mut self.space_down) {
+        if !crate::keymap::releases_as_space(&ev.keystroke.key) || !std::mem::take(&mut self.space_down) {
             return;
         }
         player(cx).update(cx, |pl, cx| {
@@ -3277,21 +3347,115 @@ impl AppView {
         });
     }
 
+    /// A key press that doesn't come from the keyboard (a controller button): `chord` is the key
+    /// the app listens for, written like `keymap::ACTIONS` does.
+    fn press_default_key(&mut self, chord: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (shift, key) = match chord.strip_prefix("shift+") {
+            Some(k) => (true, k),
+            None => (false, chord),
+        };
+        let keystroke = Keystroke { modifiers: Modifiers { shift, ..Default::default() }, key: key.to_string(), key_char: None };
+        let down = KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false };
+        crate::keymap::bypass(true);
+        self.on_key(&down, window, cx);
+        // Space plays or pauses when it is released
+        self.on_key_up(&KeyUpEvent { keystroke }, window, cx);
+        crate::keymap::bypass(false);
+    }
+
+    /// Reads game controllers in the background and turns their buttons into key presses.
+    fn start_gamepad(cx: &mut Context<Self>) {
+        if !crate::gamepad::SUPPORTED {
+            return;
+        }
+        cx.spawn(async move |_this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+            let pressed = crate::gamepad::poll();
+            if pressed.is_empty() {
+                continue;
+            }
+            let settings = store::settings_snapshot();
+            if !settings.gamepad_enabled || crate::keymap::capturing() {
+                continue;
+            }
+            let chords: Vec<&'static str> = pressed
+                .iter()
+                .filter_map(|b| crate::keymap::default_chord(&crate::gamepad::action_for(b, &settings.gamepad_map)))
+                .collect();
+            let _ = cx.update(|cx| {
+                let Some(w) = cx.active_window() else { return };
+                let _ = w.update(cx, |_, window, cx| {
+                    let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) else { return };
+                    for chord in &chords {
+                        app.update(cx, |a, cx| a.press_default_key(chord, window, cx));
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
     /// Ctrl + + / -: move interface scale one `UI_SCALE_STEP`; stops at the bounds.
     fn adjust_ui_scale(&mut self, steps: i32, window: &mut Window, cx: &mut Context<Self>) {
-        store::update_settings(|s| s.ui_scale = store::ui_scale_step(s.ui_scale, steps));
+        store::update_settings(|s| {
+            s.ui_scale = store::ui_scale_step(s.ui_scale, steps);
+            // a manual choice takes over from "Automatic"
+            s.ui_scale_auto = false;
+        });
         crate::ui::apply_theme(Some(window), cx);
         cx.refresh_windows();
     }
 
     /// Ctrl + 0: reset interface scale to `UI_SCALE_DEFAULT`.
     fn reset_ui_scale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        store::update_settings(|s| s.ui_scale = store::UI_SCALE_DEFAULT);
+        store::update_settings(|s| {
+            s.ui_scale = store::UI_SCALE_DEFAULT;
+            s.ui_scale_auto = false;
+        });
         crate::ui::apply_theme(Some(window), cx);
         cx.refresh_windows();
     }
 
+    /// "Automatic" interface size: the scale follows the size of the window (see
+    /// `store::auto_ui_scale`). It runs on every frame but only acts when the window has
+    /// moved to another step, so a resize changes the size a few times, not continuously.
+    fn apply_auto_scale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let s = store::settings_snapshot();
+        if !s.ui_scale_auto {
+            return;
+        }
+        let viewport = window.viewport_size();
+        let target = store::auto_ui_scale(f32::from(viewport.width), f32::from(viewport.height));
+        if (target - s.ui_scale).abs() > 0.001 {
+            store::update_settings(|s| s.ui_scale = target);
+            window.defer(cx, |window, cx| {
+                crate::ui::apply_theme(Some(window), cx);
+                cx.refresh_windows();
+            });
+        }
+    }
+
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Settings is waiting for the key to give to a shortcut
+        if crate::keymap::capturing() {
+            crate::keymap::capture(ev);
+            cx.refresh_windows();
+            return;
+        }
+        // keys the user remapped: a custom key acts as the default key of its action
+        let remapped;
+        let ev = match crate::keymap::translate(ev) {
+            crate::keymap::Translated::Same => ev,
+            crate::keymap::Translated::To(new) => {
+                remapped = new;
+                &remapped
+            }
+            crate::keymap::Translated::Ignore => return,
+        };
+        if ev.keystroke.key == "f11" {
+            toggle_app_fullscreen(window, cx);
+            return;
+        }
         let search_focused = self.search.read(cx).focus_handle(cx).is_focused(window);
         let dialog_focused = self.dialog_input.read(cx).focus_handle(cx).is_focused(window);
         let k = shortcut_key(&ev.keystroke.key);
@@ -3618,14 +3782,14 @@ impl AppView {
         let width = window.viewport_size().width;
         let rem = window.rem_size();
         let roomy = width >= rem * 62.5;
-        let wide = width >= rem * 56.;
+        let _wide = width >= rem * 56.;
         let bar = div()
             .id("topbar")
             .flex()
             .flex_none()
             .items_center()
-            .h(px(56.))
-            .pl_4()
+            .h(sc(56.))
+            .pl_3()
             .bg(p.bg)
             .child(
                 div().flex().flex_1().items_center().child(
@@ -3671,8 +3835,8 @@ impl AppView {
                     .items_center()
                     // YouTube-width search box that gives way on narrow windows
                     .flex_shrink(1.)
-                    .min_w(px(160.))
-                    .w(px(560.))
+                    .min_w(sc(160.))
+                    .w(sc(560.))
                     .child(
                         div()
                             .flex()
@@ -3695,7 +3859,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .w(px(64.))
+                            .w(sc(64.))
                             .h_10()
                             .rounded_r_md()
                             .border_1()
@@ -3775,9 +3939,11 @@ impl AppView {
                     .flex_none()
                     .items_center()
                     .gap_1()
-                    .child(self.render_dl_button(cx))
-                    .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
-                    .child(self.account_button(!wide, cx))
+                    .child(
+                        icon_button("fullscreen", if window.is_fullscreen() { "exit-fullscreen" } else { "enter-fullscreen" }, cx)
+                            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("Full screen (F11)").to_string()).build(window, cx))
+                            .on_click(cx.listener(|_, _, window, cx| toggle_app_fullscreen(window, cx))),
+                    )
                     .child(drag_gap("drag-c").w_3())
                     .child(window_controls(maximized, cx)),
                 ),
@@ -3992,17 +4158,17 @@ impl AppView {
                     .items_center()
                     .justify_center()
                     .size(sc(44.))
-                    .rounded_lg()
+                    .rounded(rems(0.75))
                     .cursor_pointer()
-                    .when(active, |d| d.bg(p.chip))
+                    .when(active, |d| d.bg(p.accent.opacity(0.14)))
                     .hover(move |s| s.bg(p.hover))
-                    .child(icon(ic).size(sc(24.)).text_color(if active { p.text } else { p.text2 }))
+                    .child(icon(ic).size(sc(24.)).text_color(if active { p.accent } else { p.text2 }))
             };
             let rail = |id: &'static str, ic: &'static str, r: Route, active: bool, cx: &mut Context<Self>| Self::bind_sidebar_nav(btn(id, ic, active), r, None, cx);
             let line = || div().flex_none().w(sc(28.)).h(px(1.)).my_2().bg(p.border);
             let profile = btn("r-you", "circle-user", false).on_click(cx.listener(move |this, _, window, cx| {
                 if signed_in {
-                    open_account_menu(window.mouse_position(), window, cx);
+                    open_account_menu(account_menu_pos(window, false), window, cx);
                 } else {
                     this.start_sign_in(cx);
                 }
@@ -4032,7 +4198,29 @@ impl AppView {
                 .child(div().flex_1().min_h(px(8.)))
                 .child(line())
                 .child(profile)
-                .child(rail("r-dl", "download", Route::Downloads, route == Route::Downloads, cx))
+                .child({
+                    let (dl_active, _) = crate::downloads::summary(cx);
+                    rail("r-dl", "download", Route::Downloads, route == Route::Downloads, cx).relative().when(dl_active > 0, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(sc(4.))
+                                .right(sc(4.))
+                                .min_w(sc(16.))
+                                .h(sc(16.))
+                                .px_1()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(p.accent)
+                                .text_size(sc(10.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.on_accent)
+                                .child(dl_active.to_string()),
+                        )
+                    })
+                })
                 .child(rail("r-set", "settings", Route::Settings, route == Route::Settings, cx))
                 .into_any_element();
         }
@@ -4045,24 +4233,24 @@ impl AppView {
                 .items_center()
                 .gap_3()
                 .px_3()
-                .h(sc(40.))
-                .rounded_lg()
+                .h(sc(44.))
+                .rounded(rems(0.625))
                 .cursor_pointer()
                 .text_size(sc(14.))
                 .text_color(p.text2)
-                .when(active, |d| d.bg(p.chip).text_color(p.text))
+                .when(active, |d| d.bg(p.accent.opacity(0.14)).text_color(p.text))
                 .hover(move |s| s.bg(p.hover))
                 .child(div().flex().flex_none().items_center().justify_center().size(sc(24.)).child(lead))
                 .child(div().flex_1().min_w_0().truncate().child(label))
         };
-        let ic = |name: &str, active: bool| -> AnyElement { icon(name).size(sc(22.)).text_color(if active { p.text } else { p.text2 }).into_any_element() };
+        let ic = |name: &str, active: bool| -> AnyElement { icon(name).size(sc(24.)).text_color(if active { p.accent } else { p.text2 }).into_any_element() };
         let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, cx: &mut Context<Self>| {
             Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, cx)
         };
         let sep = || div().flex_none().mx_3().my_2().h(px(1.)).bg(p.border);
         let profile = row("s-you".into(), ic("circle-user", false), t("Profile").to_string(), false).on_click(cx.listener(move |this, _, window, cx| {
             if signed_in {
-                open_account_menu(window.mouse_position(), window, cx);
+                open_account_menu(account_menu_pos(window, true), window, cx);
             } else {
                 this.start_sign_in(cx);
             }
@@ -4073,9 +4261,10 @@ impl AppView {
             .flex_col()
             .flex_none()
             .w(sc(232.))
+            .gap_1()
             .h_full()
             .px_2()
-            .pt_1()
+            .pt_2()
             .pb_4()
             .overflow_y_scroll()
             .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx))
@@ -4110,7 +4299,7 @@ impl AppView {
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .top(px(56.))
+                .top(sc(56.))
                 // like youtube.com, the menu slides in over a fading scrim (the animations
                 // run once per opening: a closed drawer drops their state)
                 .child(
@@ -4368,7 +4557,7 @@ impl AppView {
             body = body.child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(t("WHAT'S NEW"))).child(
                 div()
                     .id("upd-notes")
-                    .when(notes.len() > 280, |d| d.h(px(230.)))
+                    .when(notes.len() > 280, |d| d.h(sc(230.)))
                     .flex_none()
                     .overflow_y_scroll()
                     .pr_2()
@@ -4450,7 +4639,7 @@ impl AppView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .h(px(44.))
+                        .h(sc(44.))
                         .px_6()
                         .rounded_full()
                         .cursor_pointer()
@@ -4792,6 +4981,7 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::add(&crate::perf::APP_RENDERS, 1);
+        self.apply_auto_scale(window, cx);
         CONTROL_RECTS.with(|r| r.borrow_mut().0.clear());
         // once per expiry: the browser session stopped counting towards the YouTube history (#519)
         {
@@ -5081,7 +5271,7 @@ fn drag_gap(id: &'static str) -> Stateful<Div> {
     let gap = div()
         .id(id)
         .relative()
-        .h(px(56.))
+        .h(sc(56.))
         .window_control_area(WindowControlArea::Drag)
         .child(control_rect(WindowControlArea::Drag));
     #[cfg(target_os = "linux")]
@@ -5105,8 +5295,8 @@ fn window_controls(maximized: bool, cx: &App) -> impl IntoElement {
             .flex_none()
             .items_center()
             .justify_center()
-            .w(px(46.))
-            .h(px(56.))
+            .w(sc(46.))
+            .h(sc(56.))
             .relative()
             .text_color(p.text)
             .window_control_area(area)
@@ -5356,7 +5546,7 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                 div()
                     .id("ctx-menu")
                     .occlude()
-                    .min_w(px(240.))
+                    .min_w(sc(240.))
                     .max_h(max_h)
                     .overflow_y_scroll()
                     .py_2()
@@ -5388,14 +5578,14 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, max_h: Pixels) -> AnyEl
                     .id(SharedString::from(format!("pm-{i}")))
                     .flex()
                     .items_center()
-                    .h(px(40.))
+                    .h(sc(40.))
                     .pr(px(15.))
                     .cursor_pointer()
                     .text_size(px(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(text)
                     .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
-                    .child(div().w(px(44.)).flex_none().flex().justify_center().child(icon(it.icon).size(px(20.)).text_color(text)))
+                    .child(div().w(sc(44.)).flex_none().flex().justify_center().child(icon(it.icon).size(px(20.)).text_color(text)))
                     .child(div().flex_1().pr_4().child(it.label.clone()))
                     .when_some(it.checked, |d, on| d.child(menu_checkbox(on)))
                     .on_click(move |_, window, cx| {
@@ -5410,7 +5600,7 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, max_h: Pixels) -> AnyEl
             div()
                 .id("ctx-menu")
                 .occlude()
-                .w(px(270.))
+                .w(sc(270.))
                 .max_h(max_h)
                 .overflow_y_scroll()
                 .py_2()

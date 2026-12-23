@@ -856,7 +856,7 @@ pub fn chip_row(id: &'static str, scroll: &ScrollHandle, chips: Vec<AnyElement>,
             .absolute()
             .top_0()
             .bottom_0()
-            .w(px(96.))
+            .w(sc(96.))
             .flex()
             .items_center()
             // the faded chips under the arrow aren't clickable (the wheel still scrolls them)

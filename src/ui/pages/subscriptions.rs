@@ -384,16 +384,19 @@ impl Render for FeedPage {
         };
         let can_load_older = self.profile.is_none()
             && self.account_feed.as_ref().is_some_and(|feed| feed.continuation.is_some());
+        // older videos are fetched on their own as the end of the feed comes near
+        if can_load_older && !self.loading_older && !self.refreshing && near_bottom(&self.scroll, 1200.0) {
+            let weak = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                if let Some(e) = weak.upgrade() {
+                    e.update(cx, |this, cx| this.load_older(cx));
+                }
+            });
+        }
         div().size_full().flex().flex_col()
             .child(div().flex_none().px_6().pt_4().child(header))
             .child(div().relative().min_h_0().flex_1().child(scroll_viewport("feed-scroll", &self.scroll, body, window, cx)))
-            .when(can_load_older, |page| {
-                let loading = self.loading_older || self.refreshing;
-                page.child(div().flex_none().flex().justify_center().p_3().child(
-                    pill("load-older-subscriptions", Some("arrow-down"), if loading { "Refreshing…" } else { "Load older videos" }, cx)
-                        .when(!loading, |d| d.on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))),
-                ))
-            })
+            .when(can_load_older && self.loading_older, |page| page.child(div().flex_none().flex().justify_center().py_2().child(spinner(cx))))
             .into_any_element()
     }
 }
@@ -615,14 +618,14 @@ impl Render for ChannelsPage {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .w(px(900.))
+                    .w(sc(900.))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
                             .child(section_title(tf!("Subscriptions ({0})", store::subscriptions().len()), cx))
-                            .child(div().w(px(260.)).px_3().py_1().rounded_full().border_1().border_color(p.border).child(Input::new(&self.filter).appearance(false).cleanable(true))),
+                            .child(div().w(sc(260.)).px_3().py_1().rounded_full().border_1().border_color(p.border).child(Input::new(&self.filter).appearance(false).cleanable(true))),
                     )
                     .child(pbar)
                     .child(list),

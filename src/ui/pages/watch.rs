@@ -99,6 +99,15 @@ fn chapters_open() -> bool {
     CHAPTERS_OPEN.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// The live chat panel was closed with the X in its header. It stays closed for
+/// the rest of the session (the next live stream opens without it); the
+/// "Live chat" button under the video brings it back.
+static CHAT_CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn chat_closed() -> bool {
+    CHAT_CLOSED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Seeks to a chapter or timestamp and brings the player back into view.
 fn jump_to(t: f64, window: &mut Window, cx: &mut App) {
     player(cx).update(cx, |p, cx| {
@@ -330,6 +339,28 @@ impl WatchPage {
         .detach();
     }
 
+    /// Closes the chat panel and stops polling it (bumping the generation ends the loop).
+    fn close_chat(&mut self, cx: &mut Context<Self>) {
+        CHAT_CLOSED.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.fullscreen_chat = false;
+        if let Some(c) = &mut self.chat {
+            c.generation += 1;
+            c.messages.clear();
+            c.error = None;
+        }
+        cx.notify();
+    }
+
+    /// Opens the chat panel again and starts polling from the newest messages.
+    fn reopen_chat(&mut self, cx: &mut Context<Self>) {
+        CHAT_CLOSED.store(false, std::sync::atomic::Ordering::SeqCst);
+        if let Some(c) = &mut self.chat {
+            c.hidden = false;
+        }
+        self.start_chat(cx);
+        cx.notify();
+    }
+
     fn send_chat(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.trim().to_string();
         if text.is_empty() {
@@ -367,7 +398,7 @@ impl WatchPage {
         let live = self.info.ready().map(|w| w.live_chat.is_some()).unwrap_or(false);
         let p = pal(cx);
         let chat = self.chat.as_ref()?;
-        if !live {
+        if !live || chat_closed() {
             return None;
         }
         let header = div()
@@ -403,6 +434,11 @@ impl WatchPage {
                         }
                         cx.notify();
                     })),
+            )
+            .child(
+                icon_button("chat-close", "x", cx)
+                    .tooltip(|window, cx| Tooltip::new(translate("Close chat")).build(window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_chat(cx))),
             );
         let mut panel = div()
             .flex()
@@ -420,7 +456,7 @@ impl WatchPage {
         let mut list = div()
             .id("chat-list")
             .when(height.is_some(), |d| d.flex_1().min_h_0())
-            .when(height.is_none(), |d| d.h(px(440.)))
+            .when(height.is_none(), |d| d.h(sc(440.)))
             .overflow_y_scroll()
             .track_scroll(&chat.scroll)
             .flex()
@@ -588,7 +624,7 @@ impl WatchPage {
                         }
                         crate::ui::app::remember_title(&w.id, &w.title);
                         this.info = Load::Ready(w);
-                        if has_chat {
+                        if has_chat && !chat_closed() {
                             this.start_chat(cx);
                         }
                         if !s.hide_comments {
@@ -960,6 +996,9 @@ impl WatchPage {
                             .child(pill("w-save", Some("bookmark"), "Save", cx).on_click(move |_, window, cx| {
                                 crate::ui::app::open_save_dialog(v_save.clone(), window, cx)
                             }))
+                            .when(chat_closed() && w.live_chat.is_some(), |d| {
+                                d.child(pill("w-chat", Some("message-square"), "Live chat", cx).on_click(cx.listener(|this, _, _, cx| this.reopen_chat(cx))))
+                            })
                             .child(
                                 pill("w-more", Some("ellipsis"), "", cx).w_9().px_0().justify_center().on_click(move |ev, window, cx| {
                                     open_menu(ev.position(), video_menu_items(&v_more), window, cx);
@@ -1044,13 +1083,13 @@ impl WatchPage {
                                 .flex()
                                 .flex_col()
                                 .flex_none()
-                                .w(px(160.))
+                                .w(sc(160.))
                                 .gap_1()
                                 .p_1()
                                 .rounded_lg()
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(p.hover))
-                                .when_some(c.thumbnail.clone(), |d, th| d.child(img(SharedString::from(th)).w(px(152.)).h(px(86.)).rounded(radius)))
+                                .when_some(c.thumbnail.clone(), |d, th| d.child(img(SharedString::from(th)).w(sc(152.)).h(sc(86.)).rounded(radius)))
                                 .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).text_ellipsis().line_clamp(2).child(c.title.clone()))
                                 .child(div().text_xs().text_color(p.link).child(crate::api::json::format_duration(t as u64)))
                                 .on_click(move |_, window, cx| {
@@ -1577,7 +1616,7 @@ impl WatchPage {
         }
         let p = pal(cx);
         let radius = rems(0.375 * thumbnail_corner_scale());
-        let mut list = div().id("chapters-list").flex().flex_col().max_h(px(480.)).overflow_y_scroll().py_1();
+        let mut list = div().id("chapters-list").flex().flex_col().max_h(sc(480.)).overflow_y_scroll().py_1();
         for (i, c) in chapters.iter().enumerate() {
             let t = c.start;
             let active = current == Some(i);
@@ -1593,9 +1632,9 @@ impl WatchPage {
                     .when(active, |d| d.bg(p.hover))
                     .hover(move |s| s.bg(p.hover))
                     .child(match c.thumbnail.clone() {
-                        Some(th) => img(SharedString::from(th)).w(px(112.)).h(px(63.)).flex_none().rounded(radius).into_any_element(),
+                        Some(th) => img(SharedString::from(th)).w(sc(112.)).h(sc(63.)).flex_none().rounded(radius).into_any_element(),
                         None => div()
-                            .w(px(28.))
+                            .w(sc(28.))
                             .flex_none()
                             .text_sm()
                             .text_center()
@@ -1674,7 +1713,7 @@ impl WatchPage {
             .and_then(|w| w.playlist.as_ref().map(|p| p.title.clone()))
             .or(self.local_playlist.as_ref().map(|l| l.1.clone()))
             .unwrap_or_else(|| translate("Queue").into());
-        let mut list = div().id("queue-list").flex().flex_col().max_h(px(400.)).overflow_y_scroll().track_scroll(&self.queue_scroll);
+        let mut list = div().id("queue-list").flex().flex_col().max_h(sc(400.)).overflow_y_scroll().track_scroll(&self.queue_scroll);
         // Wait for the first layout pass before calling scroll_to_top_of_item;
         // GPUI only records overflow and bounds during prepaint, so an earlier
         // call is consumed without scrolling.
@@ -1847,11 +1886,11 @@ impl WatchPage {
         };
         let width = ui.content_width.max(px(320.));
         // the page area: the window minus the top bar, tab bar (when shown) and music bar
-        let top_chrome = 56. + if ui.tab_bar_open { crate::ui::app::TAB_BAR_HEIGHT } else { 0. };
+        let top_chrome = (56. + if ui.tab_bar_open { crate::ui::app::TAB_BAR_HEIGHT } else { 0. }) * crate::ui::ui_scale();
         let height = (ui.viewport.height - px(top_chrome + music::BAR_HEIGHT)).max(px(240.));
-        let two_col = width > px(900.);
-        let side_w = if two_col { px(440.) } else { width };
-        let art_w = if two_col { width - side_w - px(48.) } else { width };
+        let two_col = width > sc(900.);
+        let side_w = if two_col { sc(440.) } else { width };
+        let art_w = if two_col { width - side_w - sc(48.) } else { width };
         let art_h = (height - px(48. + 56. + 72.)).max(px(64.));
 
         let segment = |label: &'static str, video: bool| {
@@ -2171,13 +2210,16 @@ impl Render for WatchPage {
                                 .child(icon("message-square").size_3p5().text_color(white()))
                                 .child(translate(if chat_open { "Hide chat" } else { "Live chat" }))
                                 .on_click(cx.listener(|this, _, _, cx| {
+                                    if !this.fullscreen_chat && chat_closed() {
+                                        this.reopen_chat(cx);
+                                    }
                                     this.fullscreen_chat = !this.fullscreen_chat;
                                     cx.notify();
                                 })),
                         ),
                 )
                 .when_some(chat_panel, |d, panel| {
-                    d.child(div().w(px(340.)).h_full().flex_none().bg(p.bg).p_2().child(panel))
+                    d.child(div().w(sc(340.)).h_full().flex_none().bg(p.bg).p_2().child(panel))
                 })
                 .into_any_element();
         }
@@ -2403,7 +2445,7 @@ pub(crate) fn thread_branch(child: AnyElement, last: bool, avatar: f32, line: Hs
                 .left(px(x))
                 .top_0()
                 .w(px(indent - x - 4.0))
-                .h(px(24.))
+                .h(sc(24.))
                 .border_l_2()
                 .border_b_2()
                 .rounded_bl(px(12.))

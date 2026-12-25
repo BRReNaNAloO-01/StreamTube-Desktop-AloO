@@ -547,7 +547,12 @@ impl Render for PlaylistPage {
                 let editable = local_id.is_some() || self.authed || account_favorites;
                 // saving to the list being shown makes no sense, so removing takes its place
                 let in_watch_later = self.is_watch_later();
-                for (i, v) in vs.iter().map(|(i, v)| (*i, v)) {
+                let rem = window.rem_size();
+                let row_h = sc(94.) + rem * 0.5;
+                let heights = vec![row_h; vs.len()];
+                let local_id = local_id;
+                col = windowed_rows(col, &heights, rem * 0.25, &self.scroll, |k| {
+                    let (i, v) = (vs[k].0, &vs[k].1);
                     let extra = if editable {
                         let (page, rid) = (cx.entity().downgrade(), v.id.clone());
                         let label = if in_watch_later { "Remove from Watch later" } else { "Remove from playlist" };
@@ -564,7 +569,7 @@ impl Render for PlaylistPage {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w_6().text_sm().text_color(p.text2).text_center().child((i + 1).to_string()))
+                        .child(div().flex_none().min_w(sc(44.)).whitespace_nowrap().text_sm().text_color(p.text2).text_center().child((i + 1).to_string()))
                         .child(div().flex_1().min_w_0().child(compact_row_with(
                             v,
                             false,
@@ -602,8 +607,8 @@ impl Render for PlaylistPage {
                                 cx.notify();
                             })))
                         });
-                    col = col.child(row);
-                }
+                    row.into_any_element()
+                });
                 if self.loading_more {
                     col = col.child(spinner(cx));
                 }
@@ -624,7 +629,7 @@ impl Render for PlaylistPage {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(page_scroll("pl-scroll", &self.scroll).child(div().flex().pb_24().child(list))),
+                    .child(page_scroll("pl-scroll", &self.scroll).child(div().flex().pb_24().pr_4().child(list))),
             )
     }
 }

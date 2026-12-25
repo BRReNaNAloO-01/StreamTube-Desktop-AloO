@@ -25,16 +25,13 @@ enum Section {
 }
 
 const SECTIONS: &[(Section, &str, &str)] = &[
-    (Section::General, "General", "palette"),
+    (Section::Tweaks, "Tweaks", "sliders-horizontal"),
+    (Section::General, "Personalization", "palette"),
     (Section::Player, "Player", "circle-play"),
     (Section::PlayerMenu, "Player menu", "list-checks"),
     (Section::Shortcuts, "Shortcuts", "keyboard"),
     (Section::Premium, "Premium features", "sparkles"),
-    (Section::Tweaks, "Tweaks", "sliders-horizontal"),
-    (Section::SponsorBlock, "SponsorBlock", "shield-check"),
-    (Section::DeArrow, "DeArrow", "dearrow"),
     (Section::Content, "Content filters", "funnel"),
-    (Section::Subscriptions, "Subscriptions", "subscriptions"),
     (Section::Privacy, "Privacy", "lock"),
     (Section::Network, "Backend & network", "network"),
     (Section::Downloads, "Downloads", "download"),
@@ -42,8 +39,17 @@ const SECTIONS: &[(Section, &str, &str)] = &[
     (Section::About, "About", "info"),
 ];
 
+/// Parts of "Tweaks" (tabs inside it), still searched with the rest.
+const TWEAKS_PARTS: &[(Section, &str)] = &[
+    (Section::SponsorBlock, "SponsorBlock"),
+    (Section::DeArrow, "DeArrow"),
+    (Section::Subscriptions, "Subscriptions"),
+];
+
 pub struct SettingsPage {
     section: Section,
+    /// the tab open inside Tweaks: 0 Tweaks, 1 SponsorBlock, 2 DeArrow, 3 Subscriptions
+    tweaks_tab: usize,
     scroll: ScrollHandle,
     inputs: Vec<(&'static str, &'static str, Entity<InputState>)>,
     keyword: Entity<InputState>,
@@ -66,6 +72,22 @@ pub struct SettingsPage {
     capture_for: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
+
+/// ids of the (pair, action) dropdowns of the controller combinations
+const COMBO_IDS: [(&str, &str); 12] = [
+    ("cb-p0", "cb-a0"),
+    ("cb-p1", "cb-a1"),
+    ("cb-p2", "cb-a2"),
+    ("cb-p3", "cb-a3"),
+    ("cb-p4", "cb-a4"),
+    ("cb-p5", "cb-a5"),
+    ("cb-p6", "cb-a6"),
+    ("cb-p7", "cb-a7"),
+    ("cb-p8", "cb-a8"),
+    ("cb-p9", "cb-a9"),
+    ("cb-p10", "cb-a10"),
+    ("cb-p11", "cb-a11"),
+];
 
 const GAMEPAD_IDS: [&str; 16] = [
     "gp-a", "gp-b", "gp-x", "gp-y", "gp-lb", "gp-rb", "gp-lt", "gp-rt", "gp-up", "gp-down", "gp-left", "gp-right", "gp-start", "gp-back", "gp-l3", "gp-r3",
@@ -145,6 +167,7 @@ impl SettingsPage {
             dd_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             cap_drag: None,
             capture_for: None,
+            tweaks_tab: 0,
             cap_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             search,
             sb_stats: None,
@@ -757,7 +780,7 @@ impl SettingsPage {
             .child(row("Force original audio", "Play the original language instead of auto-dubbed tracks", switch("orig", s.original_audio, |s, v| s.original_audio = v, cx), cx))
     }
 
-    fn tweaks(&self, cx: &mut Context<Self>) -> Div {
+    fn tweaks_main(&self, cx: &mut Context<Self>) -> Div {
         let s = store::settings_snapshot();
         card(cx)
             .child(row("Shorts: play next automatically", "Move to the next Short when one ends", switch("sha", s.shorts_autoadvance, |s, v| s.shorts_autoadvance = v, cx), cx))
@@ -852,6 +875,17 @@ impl SettingsPage {
             },
             cx,
         );
+        // the font of the whole app
+        let font_items: Vec<(String, String, bool, String)> = [("Outfit", "Outfit (default)"), ("Segoe UI", "Segoe UI"), ("Arial", "Arial"), ("Calibri", "Calibri")]
+            .iter()
+            .map(|(name, label)| (t(label).to_string(), String::new(), s.ui_font == *name, name.to_string()))
+            .collect();
+        let font_label = [("Outfit", "Outfit (default)"), ("Segoe UI", "Segoe UI"), ("Arial", "Arial"), ("Calibri", "Calibri")]
+            .iter()
+            .find(|(name, _)| s.ui_font == *name)
+            .map(|(_, label)| t(label).to_string())
+            .unwrap_or_else(|| t("Outfit (default)").to_string());
+        let font_ctl = self.select("ui-font", font_label, 200., font_items, |s, f: String| s.ui_font = f, cx);
         let mut page = div().flex().flex_col().gap_6();
         let before = HITS.with(|h| h.get());
         let g_account = card(cx)
@@ -899,6 +933,7 @@ impl SettingsPage {
                 cx,
             ))
             .child(row_i("palette", "Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
+            .child(row_i("font", "Font", "The typeface of the whole app", font_ctl, cx))
             .child(row_i("palette", "Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
             .child(row_i("maximize-2", "Interface size", "Automatic follows the size of the window", scale_ctl, cx))
             .child(row_i("sliders-horizontal", "Density", "", self.choice("density", &[("compact".to_string(), "Compact"), ("default".to_string(), "Default"), ("comfortable".to_string(), "Comfortable")], s.density.clone(), |s, v| s.density = v, cx), cx))
@@ -1178,6 +1213,28 @@ impl SettingsPage {
             .child(card(cx).child(row("Return YouTube Dislike", "", switch("ryd", s.ryd, |s, v| s.ryd = v, cx), cx)))
     }
 
+    /// "Tweaks" with its tabs: the tweaks themselves, SponsorBlock, DeArrow and Subscriptions.
+    fn tweaks(&self, cx: &mut Context<Self>) -> Div {
+        // a search shows every part on its own, so there is nothing to choose here
+        if !QUERY.with(|q| q.borrow().is_empty()) {
+            return self.tweaks_main(cx);
+        }
+        let mut bar = div().flex().flex_wrap().gap_2();
+        for (n, label) in ["Tweaks", "SponsorBlock", "DeArrow", "Subscriptions"].iter().enumerate() {
+            bar = bar.child(chip(SharedString::from(format!("tw-tab-{n}")), t(label).to_string(), self.tweaks_tab == n, cx).on_click(cx.listener(move |this, _, _, cx| {
+                this.tweaks_tab = n;
+                cx.notify();
+            })));
+        }
+        let body = match self.tweaks_tab {
+            1 => self.sponsorblock(cx),
+            2 => self.dearrow(cx),
+            3 => self.subscriptions(cx),
+            _ => self.tweaks_main(cx),
+        };
+        div().flex().flex_col().gap_6().child(bar).child(body)
+    }
+
     /// DeArrow: crowd-sourced titles and thumbnails.
     fn dearrow(&self, cx: &mut Context<Self>) -> Div {
         let s = store::settings_snapshot();
@@ -1235,6 +1292,36 @@ impl SettingsPage {
         }
         page = group(page, "Keyboard", before, kb, cx);
 
+        // what a button or a combination can do: nothing, a mouse action, or any shortcut action
+        let pad_items = |current: &str, key: &str| -> Vec<(String, String, bool, (String, String))> {
+            let mut items = vec![(t("Do nothing").to_string(), String::new(), current == "none", (key.to_string(), "none".to_string()))];
+            for (id, label) in crate::gamepad::PAD_ACTIONS {
+                items.push((t(label).to_string(), String::new(), current == *id, (key.to_string(), id.to_string())));
+            }
+            for a in crate::keymap::ACTIONS {
+                items.push((t(a.label).to_string(), String::new(), current == a.id, (key.to_string(), a.id.to_string())));
+            }
+            items
+        };
+        let action_label = |id: &str| -> String {
+            if id == "none" {
+                return t("Do nothing").to_string();
+            }
+            crate::gamepad::PAD_ACTIONS
+                .iter()
+                .find(|(i, _)| *i == id)
+                .map(|(_, l)| t(l).to_string())
+                .or_else(|| crate::keymap::ACTIONS.iter().find(|a| a.id == id).map(|a| t(a.label).to_string()))
+                .unwrap_or_else(|| t("Do nothing").to_string())
+        };
+        let set_action: fn(&mut Settings, (String, String)) = |s, (key, action): (String, String)| {
+            s.gamepad_map.retain(|(x, _)| *x != key);
+            // a plain button that is back to its own action needs no entry; a combination always does
+            if key.contains('+') || crate::gamepad::default_action(&key) != action {
+                s.gamepad_map.push((key, action));
+            }
+        };
+
         let before = HITS.with(|h| h.get());
         let mut gp = card(cx).child(row_i(
             "gamepad",
@@ -1248,35 +1335,85 @@ impl SettingsPage {
             cx,
         ));
         if crate::gamepad::SUPPORTED {
+            gp = gp
+                .child(row_i("gamepad", "Left stick moves the pointer", "Move it over anything and click with a button", switch("gp-pointer", s.gamepad_pointer, |s, v| s.gamepad_pointer = v, cx), cx))
+                .child(row_i("gamepad", "Right stick scrolls", "Over a list or a page, like the mouse wheel", switch("gp-scroll", s.gamepad_scroll, |s, v| s.gamepad_scroll = v, cx), cx))
+                .child(row_i(
+                    "gamepad",
+                    "Stick speed",
+                    "",
+                    segmented("gp-speed", &[(1u32, "Slow"), (2u32, "Normal"), (3u32, "Fast")], s.gamepad_speed, |s, v| s.gamepad_speed = v, cx),
+                    cx,
+                ));
             for (n, (button, label)) in crate::gamepad::BUTTONS.iter().enumerate() {
                 let current = crate::gamepad::action_for(button, &s.gamepad_map);
-                let mut items: Vec<(String, String, bool, (String, String))> =
-                    vec![(t("Do nothing").to_string(), String::new(), current == "none", (button.to_string(), "none".to_string()))];
-                for a in crate::keymap::ACTIONS {
-                    items.push((t(a.label).to_string(), String::new(), current == a.id, (button.to_string(), a.id.to_string())));
-                }
-                let shown = crate::keymap::ACTIONS
-                    .iter()
-                    .find(|a| a.id == current)
-                    .map(|a| t(a.label).to_string())
-                    .unwrap_or_else(|| t("Do nothing").to_string());
-                let ctl = self.select(
-                    GAMEPAD_IDS[n],
-                    shown,
-                    240.,
-                    items,
-                    |s, (b, a): (String, String)| {
-                        s.gamepad_map.retain(|(x, _)| *x != b);
-                        if crate::gamepad::default_action(&b) != a {
-                            s.gamepad_map.push((b, a));
-                        }
-                    },
-                    cx,
-                );
+                let ctl = self.select(GAMEPAD_IDS[n], action_label(&current), 240., pad_items(&current, *button), set_action, cx);
                 gp = gp.child(row_i("gamepad", label, "", ctl, cx));
             }
         }
         page = group(page, "Controller", before, gp, cx);
+
+        // combinations: a second button held while another is pressed ("RB + X")
+        if crate::gamepad::SUPPORTED {
+            let before = HITS.with(|h| h.get());
+            let mut combos = card(cx);
+            let mut taken: Vec<String> = Vec::new();
+            for (n, (key, _)) in s.gamepad_map.iter().filter(|(k, _)| k.contains('+')).enumerate() {
+                taken.push(key.clone());
+                if n >= COMBO_IDS.len() {
+                    break;
+                }
+                let current = crate::gamepad::action_for(key, &s.gamepad_map);
+                // the pair itself: every "modifier + button"
+                let mut pairs: Vec<(String, String, bool, (String, String))> = Vec::new();
+                for (m, ml) in crate::gamepad::MODIFIERS {
+                    for (b, bl) in crate::gamepad::BUTTONS {
+                        if m != b {
+                            let k = format!("{m}+{b}");
+                            pairs.push((format!("{} + {}", t(ml), t(bl)), String::new(), *key == k, (key.clone(), k)));
+                        }
+                    }
+                }
+                let pair_ctl = self.select(
+                    COMBO_IDS[n].0,
+                    key.split_once('+').map(|(m, b)| format!("{} + {}", m.to_uppercase(), t(crate::gamepad::BUTTONS.iter().find(|(i, _)| *i == b).map(|(_, l)| *l).unwrap_or(b)))).unwrap_or_default(),
+                    200.,
+                    pairs,
+                    |s, (old, new): (String, String)| {
+                        if let Some(entry) = s.gamepad_map.iter_mut().find(|(k, _)| *k == old) {
+                            entry.0 = new;
+                        }
+                    },
+                    cx,
+                );
+                let action_ctl = self.select(COMBO_IDS[n].1, action_label(&current), 240., pad_items(&current, key), set_action, cx);
+                let remove_key = key.clone();
+                let remove = icon_button(SharedString::from(format!("combo-del-{n}")), "trash-2", cx).size_8().on_click(move |_, window, cx| {
+                    let k = remove_key.clone();
+                    store::update_settings(|s| s.gamepad_map.retain(|(x, _)| *x != k));
+                    after_change("shortcuts", window, cx);
+                });
+                combos = combos.child(row_i("gamepad", "Combination", "", div().flex().items_center().gap_2().child(pair_ctl).child(action_ctl).child(remove), cx));
+            }
+            // a new combination: the first "modifier + button" that isn't used yet
+            let free = crate::gamepad::MODIFIERS
+                .iter()
+                .flat_map(|(m, _)| crate::gamepad::BUTTONS.iter().filter(move |(b, _)| b != m).map(move |(b, _)| format!("{m}+{b}")))
+                .find(|k| !taken.contains(k));
+            combos = combos.child(row_i(
+                "plus",
+                "Add a combination",
+                "Hold one button and press another to do something else, like RB + X",
+                pill("combo-add", Some("plus"), "Add", cx).on_click(move |_, window, cx| {
+                    if let Some(k) = free.clone() {
+                        store::update_settings(|s| s.gamepad_map.push((k, "none".to_string())));
+                        after_change("shortcuts", window, cx);
+                    }
+                }),
+                cx,
+            ));
+            page = group(page, "Combinations", before, combos, cx);
+        }
 
         page.child(card(cx).child(row_i(
             "rotate-cw",
@@ -1806,21 +1943,21 @@ impl Render for SettingsPage {
         let p = pal(cx);
         let query = settings_search_text(self.search.read(cx).value().trim());
         QUERY.with(|q| *q.borrow_mut() = query.clone());
-        let mut nav = div().flex().flex_col().gap_1().w(sc(240.)).flex_none().child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .mb_3()
-                .px_3()
-                .h_9()
-                .rounded(rems(0.625))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.bg)
-                .child(icon("search").size_4().text_color(p.text2))
-                .child(div().flex_1().child(Input::new(&self.search).appearance(false).cleanable(true))),
-        );
+        let search_box = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .mb_3()
+            .px_3()
+            .h_9()
+            .rounded(rems(0.625))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.bg)
+            .child(icon("search").size_4().text_color(p.text2))
+            .child(div().flex_1().child(Input::new(&self.search).appearance(false).cleanable(true)));
+        let mut nav = div().flex().flex_col().gap_1().w_full();
         for (sec, name, ic) in SECTIONS {
             let active = *sec == self.section;
             let sec = *sec;
@@ -1867,10 +2004,11 @@ impl Render for SettingsPage {
             // search: matching rows from every section
             let mut all = div().flex().flex_col().gap_4();
             let mut any = false;
-            for (sec, name, _) in SECTIONS {
+            let searched: Vec<(Section, &str)> = SECTIONS.iter().map(|(s, n, _)| (*s, *n)).chain(TWEAKS_PARTS.iter().copied()).collect();
+            for (sec, name) in searched {
                 // only the sections with a matching row (an empty card read as a broken page)
                 HITS.with(|h| h.set(0));
-                let section = render_section(self, *sec, cx);
+                let section = render_section(self, sec, cx);
                 if HITS.with(|h| h.get()) > 0 {
                     any = true;
                     all = all.child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(t(name).to_uppercase())).child(section);
@@ -1880,8 +2018,8 @@ impl Render for SettingsPage {
                 all = all.child(div().text_sm().text_color(p.text2).child(t("No settings match your search")));
             }
             QUERY.with(|q| q.borrow_mut().clear());
-            return settings_layout(nav, page_scroll("settings-scroll", &self.scroll).child(
-                div().flex().flex_col().gap_4().pb_24().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
+            return settings_layout(search_box, nav, page_scroll("settings-scroll", &self.scroll).child(
+                div().flex().flex_col().gap_4().pb_24().pr_4().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
             ));
         }
         let content = match self.section {
@@ -1902,15 +2040,15 @@ impl Render for SettingsPage {
             Section::About => self.about(cx),
         };
         let title = SECTIONS.iter().find(|s| s.0 == self.section).map(|s| t(s.1)).unwrap_or("");
-        settings_layout(nav, page_scroll("settings-scroll", &self.scroll).child(
-            div().flex().flex_col().gap_4().pb_24().child(section_title(title, cx).text_2xl()).child(content),
+        settings_layout(search_box, nav, page_scroll("settings-scroll", &self.scroll).child(
+            div().flex().flex_col().gap_4().pb_24().pr_4().child(section_title(title, cx).text_2xl()).child(content),
         ))
     }
 }
 
 /// The settings page: the menu on the left and the options on the right, each scrolling on
 /// its own (scrolling one never moves the other).
-fn settings_layout(nav: Div, content: impl IntoElement) -> Div {
+fn settings_layout(search: Div, nav: Div, content: impl IntoElement) -> Div {
     div()
         .flex()
         .justify_center()
@@ -1918,7 +2056,16 @@ fn settings_layout(nav: Div, content: impl IntoElement) -> Div {
         .px_6()
         .pt_6()
         .size_full()
-        .child(div().id("settings-nav").flex_none().h_full().overflow_y_scroll().pb_6().child(nav))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(sc(240.))
+                .h_full()
+                .child(search)
+                .child(div().id("settings-nav").flex_1().min_h_0().overflow_y_scroll().pb_6().child(nav)),
+        )
         .child(div().flex_1().max_w(sc(860.)).min_w_0().h_full().child(content))
 }
 

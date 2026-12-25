@@ -2055,7 +2055,6 @@ impl WatchPage {
         if s.hide_related {
             return div().into_any_element();
         }
-        let autoplay = s.autoplay_next;
         let width = s.up_next_thumbnail_width;
         let thumb_size = size(sc(width as f32), sc((width * 9 / 16) as f32));
         let mut col = div().flex().flex_col().gap_2().child(
@@ -2065,30 +2064,7 @@ impl WatchPage {
                 .justify_between()
                 .pb_1()
                 .child(div().text_lg().font_weight(FontWeight::MEDIUM).text_color(p.text).child(translate("Up next")))
-                .child(
-                    div()
-                        .id("autoplay")
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(p.text2)
-                        .cursor_pointer()
-                        .child(translate("Autoplay"))
-                        .child(
-                            div()
-                                .w(px(36.))
-                                .h(px(14.))
-                                .rounded_full()
-                                .bg(if autoplay { p.text2 } else { p.hover })
-                                .relative()
-                                .child(div().absolute().top(px(-3.)).left(if autoplay { px(16.) } else { px(-2.) }).size(px(20.)).rounded_full().bg(if autoplay { p.text } else { p.text3 })),
-                        )
-                        .on_click(|_, _, cx| {
-                            store::update_settings(|s| s.autoplay_next ^= true);
-                            cx.refresh_windows();
-                        }),
-                ),
+                ,
         );
         let mut shorts = Vec::new();
         for it in &w.related {
@@ -2315,7 +2291,13 @@ impl Render for WatchPage {
                 .pb_24()
                 .when(!two_col, |d| d.flex_col())
                 .child(div().flex().flex_col().w(primary_w).flex_none().child(player_box).child(primary_info))
-                .child(secondary)
+                .child(if two_col {
+                    // the list of videos scrolls on its own, so the video stays where it is
+                    let chrome = (px(56.) + if ui.tab_bar_open { px(crate::ui::app::TAB_BAR_HEIGHT) } else { px(0.) }) * crate::ui::ui_scale();
+                    div().id("watch-side").flex_none().w(side_w).h(vp.height - chrome - sc(32.)).overflow_y_scroll().pb_6().pr_2().child(secondary).into_any_element()
+                } else {
+                    secondary.into_any_element()
+                })
         };
         page_scroll("watch-scroll", &self.scroll).child(body).into_any_element()
     }

@@ -23,7 +23,8 @@ struct AccountFeed {
 
 #[derive(PartialEq)]
 enum SubscriptionRow {
-    Heading(&'static str),
+    /// the day of the videos that follow
+    Heading(String),
     Videos(Vec<usize>),
 }
 
@@ -322,13 +323,14 @@ impl Render for FeedPage {
                     .when_some(self.feed.updated_at.filter(|_| !self.refreshing), |d, t| d.child(div().text_xs().text_color(p.text3).mr_2().child(tf!("Updated {0}", crate::api::json::relative_from_ts(t)))))
                     .when(self.refreshing, |d| d.child(div().text_xs().text_color(p.text3).mr_2().child(if total == 0 { t("Refreshing…").to_string() } else { tf!("Refreshing {0}/{1}…", done, total) })))
                     .child(
-                        ghost_icon("hide-watched", if s.hide_watched_in_feed { "eye-off" } else { "eye" }, cx).on_click(|_, _, cx| {
-                            store::update_settings(|s| s.hide_watched_in_feed ^= true);
-                            cx.refresh_windows();
-                        }),
+                        ghost_icon("hide-watched", if s.hide_watched_in_feed { "eye-off" } else { "eye" }, cx)
+                            .tooltip(crate::ui::app::tip(if s.hide_watched_in_feed { "Show watched videos" } else { "Hide watched videos" }))
+                            .on_click(|_, _, cx| {
+                                store::update_settings(|s| s.hide_watched_in_feed ^= true);
+                                cx.refresh_windows();
+                            }),
                     )
-                    .child(ghost_icon("refresh", "refresh-cw", cx).on_click(cx.listener(|t, _, _, cx| t.refresh(cx))))
-                    .child(ghost_icon("manage", "users", cx).on_click(|_, window, cx| navigate(Route::Channels, window, cx))),
+                    .child(ghost_icon("refresh", "refresh-cw", cx).tooltip(crate::ui::app::tip("Refresh feed")).on_click(cx.listener(|t, _, _, cx| t.refresh(cx)))),
             );
         let videos = self.feed.videos.clone();
         let filtered = videos.iter().enumerate()
@@ -368,7 +370,15 @@ impl Render for FeedPage {
         } else {
             list(self.scroll.clone(), move |index, _, cx| {
                 match &rows[index] {
-                    SubscriptionRow::Heading(label) => div().pb_4().pt_2().child(section_title(t(label), cx)).into_any_element(),
+                    SubscriptionRow::Heading(label) => {
+                        let p = pal(cx);
+                        div()
+                            .flex()
+                            .justify_center()
+                            .py_3()
+                            .child(div().px_3().py_1().rounded(rems(0.625)).bg(p.chip).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text2).child(label.clone()))
+                            .into_any_element()
+                    }
                     SubscriptionRow::Videos(indices) => {
                         let cards = indices.iter().map(|&index| {
                             if kind == Kind::Shorts {
@@ -408,19 +418,12 @@ fn subscription_rows<'a>(
     now: i64,
 ) -> Vec<SubscriptionRow> {
     let mut rows = Vec::new();
-    let mut last_heading = None;
+    let mut last_heading: Option<String> = None;
     for (index, video) in videos {
         if grouped {
-            let elapsed = video.published_ts.map(|ts| now.saturating_sub(ts)).unwrap_or(i64::MAX);
-            let heading = match elapsed {
-                d if d < 86400 => "Today",
-                d if d < 2 * 86400 => "Yesterday",
-                d if d < 7 * 86400 => "This week",
-                d if d < 30 * 86400 => "This month",
-                _ => "Older",
-            };
-            if last_heading != Some(heading) {
-                rows.push(SubscriptionRow::Heading(heading));
+            let heading = day_label(video.published_ts, now);
+            if last_heading.as_ref() != Some(&heading) {
+                rows.push(SubscriptionRow::Heading(heading.clone()));
                 last_heading = Some(heading);
             }
         }
@@ -430,6 +433,20 @@ fn subscription_rows<'a>(
         }
     }
     rows
+}
+
+/// "Today", "Yesterday" or the date, for the day a video was published.
+fn day_label(ts: Option<i64>, now: i64) -> String {
+    use chrono::{Local, TimeZone};
+    let (Some(ts), Some(day), Some(today)) = (ts, ts.and_then(|t| Local.timestamp_opt(t, 0).single()), Local.timestamp_opt(now, 0).single()) else {
+        return t("Older").to_string();
+    };
+    let _ = ts;
+    match (today.date_naive() - day.date_naive()).num_days() {
+        i64::MIN..=0 => t("Today").to_string(),
+        1 => t("Yesterday").to_string(),
+        _ => day.format("%d/%m/%Y").to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -480,7 +497,7 @@ mod feed_selection_tests {
         let flat = subscription_rows(videos.iter().enumerate(), 5, false, 0);
         assert_eq!(flat.len(), 80);
         let grouped = subscription_rows(videos.iter().enumerate(), 5, true, 0);
-        assert!(matches!(grouped.first(), Some(SubscriptionRow::Heading("Today"))));
+        assert!(matches!(grouped.first(), Some(SubscriptionRow::Heading(_))));
         assert_eq!(grouped.iter().filter_map(|row| match row {
             SubscriptionRow::Videos(indices) => Some(indices.len()),
             SubscriptionRow::Heading(_) => None,

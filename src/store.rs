@@ -181,8 +181,16 @@ pub struct Settings {
     pub player_menu_hidden: Vec<String>,
     /// Keys the user changed: (action id, key) - see `keymap::ACTIONS`; "none" turns an action off
     pub shortcuts: Vec<(String, String)>,
+    /// The interface font: "Outfit" (the one the app ships), "Segoe UI", "Arial" or "Calibri"
+    pub ui_font: String,
     /// Game controller input on or off
     pub gamepad_enabled: bool,
+    /// the left stick moves the mouse pointer
+    pub gamepad_pointer: bool,
+    /// the right stick scrolls
+    pub gamepad_scroll: bool,
+    /// how fast the sticks move the pointer and scroll: 1 slow, 2 normal, 3 fast
+    pub gamepad_speed: u32,
     /// Controller buttons the user changed: (button id, action id)
     pub gamepad_map: Vec<(String, String)>,
     pub density: String,
@@ -363,7 +371,11 @@ impl Default for Settings {
             ui_scale_auto: true,
             player_menu_hidden: Vec::new(),
             shortcuts: Vec::new(),
+            ui_font: "Outfit".to_string(),
             gamepad_enabled: true,
+            gamepad_pointer: true,
+            gamepad_scroll: true,
+            gamepad_speed: 2,
             gamepad_map: Vec::new(),
             density: "default".into(),
             thumb_radius: 12.0,

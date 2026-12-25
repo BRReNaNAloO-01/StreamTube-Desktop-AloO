@@ -1705,7 +1705,7 @@ pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, b
     };
     if let Some(name) = bezel {
         // a 52 px circle that doubles in size while it fades, in half a second
-        let (circle, glyph) = (52.0 * k, 30.0 * k);
+        let (circle, glyph) = (84.0 * k, 44.0 * k);
         layers.push(
             div()
                 .absolute()
@@ -1713,14 +1713,14 @@ pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, b
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(div().with_animation(("bezel", serial), Animation::new(Duration::from_millis(500)), move |d, t| {
-                    let grow = 1.0 + t;
+                .child(div().with_animation(("bezel", serial), Animation::new(Duration::from_millis(750)), move |d, t| {
+                    let grow = 1.0 + t * 0.5;
                     d.flex()
                         .items_center()
                         .justify_center()
                         .size(px(circle * grow))
                         .rounded_full()
-                        .bg(hsla(0., 0., 0., 0.5))
+                        .bg(hsla(0., 0., 0., 0.62))
                         .opacity(1.0 - t)
                         .child(icon(name).size(px(glyph * grow)).text_color(white()))
                 }))

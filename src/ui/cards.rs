@@ -241,30 +241,7 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     }));
     let v2 = v.clone();
     if save_to_watch_later {
-        items.push(MenuItem::new("clock", t("Save to Watch later"), move |_, cx| {
-            if crate::incognito::active() {
-                toast(cx, t("Turn off Incognito to save videos to playlists"));
-                return;
-            }
-            let local = store::playlists().into_iter().find(|p| p.protected && p.name == "Watch later");
-            if let Some(wl) = &local {
-                store::playlist_add(wl.id, &v2);
-            }
-            if let Some(session) = crate::api::auth::session_identity() {
-                let id = v2.id.clone();
-                let saved_locally = local.is_some();
-                cx.spawn(async move |cx| {
-                    let result = blocking(move || crate::api::auth::set_account_playlist_saved(&session, "WL", &id, true)).await;
-                    let _ = cx.update(|cx| match result {
-                        Ok(()) => toast(cx, t("Saved to Watch later")),
-                        Err(_) if saved_locally => toast(cx, t("Saved locally. Couldn't save to YouTube Watch later")),
-                        Err(_) => toast(cx, t("Couldn't save to that YouTube playlist")),
-                    });
-                }).detach();
-            } else if local.is_some() {
-                toast(cx, t("Saved to Watch later"));
-            }
-        }));
+        items.push(MenuItem::new("clock", t("Save to Watch later"), move |_, cx| save_to_watch_later_now(&v2, cx)));
     }
     let v3 = v.clone();
     items.push(MenuItem::new("bookmark", t("Save to playlist…"), move |window, cx| {
@@ -381,29 +358,57 @@ fn not_interested(v: &VideoItem, token: &str, cx: &mut App) {
 
 /// Top-right × on a video card; same as the menu's Hide video. Shown while the
 /// pointer is over the card, like its hover backdrop.
-fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
+/// Saves a video to Watch later (on the account too, when there is one).
+pub fn save_to_watch_later_now(v: &VideoItem, cx: &mut App) {
+    if crate::incognito::active() {
+        toast(cx, t("Turn off Incognito to save videos to playlists"));
+        return;
+    }
+    let local = store::playlists().into_iter().find(|p| p.protected && p.name == "Watch later");
+    if let Some(wl) = &local {
+        store::playlist_add(wl.id, v);
+    }
+    if let Some(session) = crate::api::auth::session_identity() {
+        let id = v.id.clone();
+        let saved_locally = local.is_some();
+        cx.spawn(async move |cx| {
+            let result = blocking(move || crate::api::auth::set_account_playlist_saved(&session, "WL", &id, true)).await;
+            let _ = cx.update(|cx| match result {
+                Ok(()) => toast(cx, t("Saved to Watch later")),
+                Err(_) if saved_locally => toast(cx, t("Saved locally. Couldn't save to YouTube Watch later")),
+                Err(_) => toast(cx, t("Couldn't save to that YouTube playlist")),
+            });
+        }).detach();
+    } else if local.is_some() {
+        toast(cx, t("Saved to Watch later"));
+    }
+}
+
+/// The button at the corner of a thumbnail: saves the video to Watch later.
+fn watch_later_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     let v = v.clone();
     div()
         .id(id)
         .absolute()
-        .top(px(8.))
-        .right(px(8.))
+        .top(sc(8.))
+        .right(sc(8.))
         .flex()
         .items_center()
         .justify_center()
-        .size(px(24.))
-        .rounded_full()
+        .size(sc(34.))
+        .rounded(rems(0.625))
         .cursor_pointer()
-        .bg(hsla(0., 0., 0., 0.55))
-        .hover(move |s| s.bg(p.hover))
+        .bg(hsla(0., 0., 0., 0.7))
+        .hover(move |s| s.bg(p.accent))
         .invisible()
         .group_hover("card", |s| s.visible())
-        .child(icon("x").size_3p5().text_color(white()))
+        .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("Watch later").to_string()).build(window, cx))
+        .child(icon("clock").size_5().text_color(white()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            hide_video(&v, cx);
+            save_to_watch_later_now(&v, cx);
         })
 }
 
@@ -503,6 +508,30 @@ fn menu_button(id: SharedString, menu: impl Fn() -> Vec<MenuItem> + 'static, cx:
 
 /// A video card's three-dots button; `extra` items go into the menu after
 /// "Save to playlist…".
+/// The three dots of a row in a list: a real button, larger and centred beside the video.
+fn row_menu_button(id: SharedString, v: &VideoItem, extra: MenuExtra, cx: &App) -> Div {
+    let p = pal(cx);
+    let v = v.clone();
+    div().flex().flex_none().items_center().child(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size_10()
+            .rounded(rems(0.625))
+            .bg(p.chip)
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.hover))
+            .child(icon("ellipsis-vertical").size_5().text_color(p.text))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |ev, window, cx| {
+                cx.stop_propagation();
+                open_menu(ev.position(), menu_with(&v, &extra), window, cx);
+            }),
+    )
+}
+
 fn more_button_with(id: SharedString, v: &VideoItem, extra: MenuExtra, cx: &App) -> Stateful<Div> {
     let v = v.clone();
     menu_button(id, move || menu_with(&v, &extra), cx)
@@ -589,7 +618,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         })
         .child(hover_backdrop(cx))
         .child(thumbnail(v, thumb, width, h, px(12.), cx))
-        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
+        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(watch_later_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
         .child(
             div()
                 .flex()
@@ -679,7 +708,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
         })
         .child(hover_backdrop(cx))
         .child(thumbnail(v, thumb, width, h, px(12.), cx))
-        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
+        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(watch_later_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
         .child(
             div()
                 .flex()
@@ -736,8 +765,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                     div()
                         .flex()
                         .gap_2()
-                        .child(video_title(SharedString::from(format!("vrt-{}", v.id)), title).flex_1().text_lg().text_color(p.text))
-                        .child(more_button(SharedString::from(format!("vrm-{}", v.id)), v, cx)),
+                        .child(video_title(SharedString::from(format!("vrt-{}", v.id)), title).flex_1().text_lg().text_color(p.text)),
                 )
                 .child(div().text_xs().text_color(p.text2).child(meta))
                 .children(members_only_label(v, p))
@@ -776,6 +804,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                     )
                 }),
         )
+        .child(row_menu_button(SharedString::from(format!("vrm-{}", v.id)), v, MenuExtra::default(), cx))
         .into_any_element()
 }
 
@@ -849,7 +878,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                 .child(div().text_xs().text_color(p.text2).truncate().child(meta_line(v)))
                 .children(members_only_label(v, p)),
         )
-        .child(more_button_with(SharedString::from(format!("crm-{}", v.id)), v, extra, cx))
+        .child(row_menu_button(SharedString::from(format!("crm-{}", v.id)), v, extra, cx))
         .into_any_element()
 }
 

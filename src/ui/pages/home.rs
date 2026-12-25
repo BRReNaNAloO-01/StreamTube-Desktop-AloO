@@ -15,6 +15,47 @@ const MUSIC: &str = "music:";
 const MUSIC_CHIP: usize = 1;
 /// Marks continuations of the home feed loaded with the browser sign-in.
 const WEB: &str = "web:";
+/// The home feed ran out of pages: ask for a new batch instead of stopping.
+const REFILL: &str = "refill:";
+
+/// A new batch of home videos, without any already shown.
+fn refill_batch(seen: &std::collections::HashSet<String>) -> anyhow::Result<Page> {
+    let mut items: Vec<Item> = Vec::new();
+    let mut add = |p: anyhow::Result<Page>| {
+        if let Ok(p) = p {
+            items.extend(p.items);
+        }
+    };
+    if crate::api::web::connected() {
+        let first = crate::api::web::home();
+        let next = first.as_ref().ok().and_then(|p| p.continuation.clone());
+        add(first);
+        if let Some(t) = next {
+            add(crate::api::web::browse_continue(&t));
+        }
+    } else if crate::api::auth::signed_in() {
+        let first = crate::api::auth::home();
+        let next = first.as_ref().ok().and_then(|p| p.continuation.clone());
+        add(first);
+        if let Some(t) = next {
+            add(crate::api::auth::browse_continue(&t));
+        }
+    } else if crate::recommend::available() {
+        items.extend(crate::recommend::for_you());
+    } else {
+        for (_, id) in EXPLORE.iter().take(3) {
+            if let Ok(p) = innertube::explore(id) {
+                items.extend(p.items);
+            }
+        }
+    }
+    let mut taken = std::collections::HashSet::new();
+    items.retain(|i| match i {
+        Item::Video(v) => !seen.contains(&v.id) && taken.insert(v.id.clone()),
+        _ => false,
+    });
+    Ok(Page { items, continuation: Some(REFILL.to_string()) })
+}
 
 /// Videos at the top of the last home load. A refresh moves them down so it
 /// actually shows something new (YouTube returns much the same first page).
@@ -437,8 +478,17 @@ impl HomePage {
             return;
         };
         let serial = self.serial;
+        let was_refill = tok == REFILL;
+        let chip = self.chip;
+        let seen: std::collections::HashSet<String> = match &self.items {
+            Load::Ready(items) => items.iter().filter_map(|i| if let Item::Video(v) = i { Some(v.id.clone()) } else { None }).collect(),
+            _ => std::collections::HashSet::new(),
+        };
         cx.spawn(async move |this, cx| {
             let res = blocking(move || {
+                if tok == REFILL {
+                    return refill_batch(&seen);
+                }
                 if let Some(t) = tok.strip_prefix(WEB) {
                     return crate::api::web::browse_continue(t).map(|mut p| {
                         p.continuation = p.continuation.map(|c| format!("{WEB}{c}"));
@@ -465,13 +515,22 @@ impl HomePage {
                     return;
                 }
                 this.loading_more = false;
+                // on the main feed, running out of pages is not the end: fetch a new batch
+                let keep_going = chip == 0 && !this.feed_hidden;
                 if let Ok(p) = res {
+                    let added = p.items.len();
                     if let Some(items) = this.items.ready_mut() {
                         Arc::make_mut(items).extend(p.items);
                     }
-                    this.continuation = p.continuation;
+                    this.continuation = if was_refill {
+                        if added >= 4 { Some(REFILL.to_string()) } else { None }
+                    } else if p.continuation.is_none() && keep_going {
+                        Some(REFILL.to_string())
+                    } else {
+                        p.continuation
+                    };
                 } else {
-                    this.continuation = None;
+                    this.continuation = if keep_going && !was_refill { Some(REFILL.to_string()) } else { None };
                 }
                 cx.notify();
             });

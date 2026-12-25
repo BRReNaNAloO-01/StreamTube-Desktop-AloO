@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod api;
 mod assets;
+mod crash;
 mod display;
 mod downloads;
 mod feed;
@@ -110,6 +111,7 @@ pub(crate) fn flush_watch_history(cx: &mut App) {
 }
 
 fn main() {
+    crash::install();
     perf::mark("main");
     // the local stream proxy must never be reached through the user's proxy
     // SAFETY: set before any other thread starts

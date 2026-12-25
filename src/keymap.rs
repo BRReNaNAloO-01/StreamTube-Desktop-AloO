@@ -48,6 +48,19 @@ pub const ACTIONS: &[Action] = &[
     Action { id: "miniplayer", label: "Miniplayer", icon: "picture-in-picture", default: "i" },
     Action { id: "next", label: "Next video", icon: "chevron-right", default: "shift+n" },
     Action { id: "previous", label: "Previous video", icon: "chevron-left", default: "shift+p" },
+    Action { id: "go_back", label: "Go back a page", icon: "chevron-left", default: "backspace" },
+    Action { id: "search", label: "Search", icon: "search", default: "/" },
+    Action { id: "watch_later", label: "Save to Watch later", icon: "clock", default: "shift+w" },
+    Action { id: "save_playlist", label: "Save to playlist…", icon: "bookmark", default: "shift+s" },
+    Action { id: "download", label: "Download", icon: "download", default: "shift+d" },
+    Action { id: "tab_new", label: "New tab", icon: "plus", default: "ctrl+t" },
+    Action { id: "tab_close", label: "Close tab", icon: "x", default: "ctrl+w" },
+    Action { id: "tab_next", label: "Next tab", icon: "chevron-right", default: "ctrl+tab" },
+    Action { id: "tab_prev", label: "Previous tab", icon: "chevron-left", default: "ctrl+shift+tab" },
+    Action { id: "refresh", label: "Refresh", icon: "rotate-cw", default: "f5" },
+    Action { id: "escape", label: "Close / back out (Esc)", icon: "x", default: "escape" },
+    Action { id: "page_up", label: "Page up", icon: "chevron-up", default: "pageup" },
+    Action { id: "page_down", label: "Page down", icon: "chevron-down", default: "pagedown" },
     Action { id: "app_fullscreen", label: "Fill the whole screen (app)", icon: "enter-fullscreen", default: "f11" },
 ];
 
@@ -158,15 +171,30 @@ pub fn bypass(on: bool) {
     BYPASS.store(on, Ordering::SeqCst);
 }
 
+/// The keystroke a chord stands for: "ctrl+shift+tab", "shift+a", "space"...
+pub fn keystroke_for(chord: &str) -> Keystroke {
+    let mut modifiers = Modifiers::default();
+    let mut key = chord;
+    loop {
+        if let Some(rest) = key.strip_prefix("ctrl+") {
+            modifiers.control = true;
+            key = rest;
+        } else if let Some(rest) = key.strip_prefix("alt+") {
+            modifiers.alt = true;
+            key = rest;
+        } else if let Some(rest) = key.strip_prefix("shift+") {
+            modifiers.shift = true;
+            key = rest;
+        } else {
+            break;
+        }
+    }
+    Keystroke { modifiers, key: key.to_string(), key_char: None }
+}
+
 fn with_chord(ev: &KeyDownEvent, chord: &str) -> KeyDownEvent {
     let mut out = ev.clone();
-    let (shift, key) = match chord.strip_prefix("shift+") {
-        Some(k) => (true, k),
-        None => (false, chord),
-    };
-    out.keystroke.modifiers = Modifiers { shift, ..Default::default() };
-    out.keystroke.key = key.to_string();
-    out.keystroke.key_char = None;
+    out.keystroke = keystroke_for(chord);
     out
 }
 

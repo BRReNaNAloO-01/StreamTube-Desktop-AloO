@@ -142,7 +142,7 @@ impl HistoryPage {
         .detach();
     }
 
-    fn account_list(&mut self, q: &str, cx: &mut Context<Self>) -> Div {
+    fn account_list(&mut self, q: &str, window: &Window, cx: &mut Context<Self>) -> Div {
         let mut list = div().flex().flex_col().gap_4().flex_1().min_w_0();
         let has_more = self.yt_cont.is_some();
         let shown: Vec<&Entry> = match &self.yt {
@@ -163,23 +163,23 @@ impl HistoryPage {
         if shown.is_empty() {
             list = list.child(empty_state("history", if q.is_empty() { "Your YouTube watch history is empty" } else { "No matches" }, "", cx));
         }
-        for entry in shown {
+        let rem = window.rem_size();
+        let heights = vec![sc(246.) * (9. / 16.) + rem * 0.5; shown.len()];
+        list = windowed_rows(list, &heights, rem, &self.scroll, |k| {
+            let entry = shown[k];
             let v = &entry.video;
             let id = v.id.clone();
-            list = list.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(video_row(v, px(246.), cx)))
-                    .when(entry.removal_token.is_some(), |d| {
-                        d.child(icon_button(SharedString::from(format!("yhx-{}", v.id)), "x", cx).on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.remove_account_entry(id.clone(), cx);
-                        })))
-                    }),
-            );
-        }
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(video_row(v, sc(246.), cx)))
+                .when(entry.removal_token.is_some(), |d| d.child(history_remove_button(SharedString::from(format!("yhx-{}", v.id)), cx).on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.remove_account_entry(id.clone(), cx);
+                }))))
+                .into_any_element()
+        });
         if has_more {
             list = list.child(loading_row(cx));
         }
@@ -264,6 +264,13 @@ impl HistoryPage {
     }
 }
 
+/// The button that takes a video out of the history: a trash can with its own name on hover.
+fn history_remove_button(id: SharedString, cx: &App) -> Stateful<Div> {
+    icon_button(id, "trash-2", cx)
+        .size_10()
+        .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(translate("Remove from history")).build(window, cx))
+}
+
 fn loading_row(cx: &App) -> Div {
     let p = pal(cx);
     div().py_6().flex().justify_center().text_color(p.text2).child(translate("Loading…"))
@@ -307,32 +314,44 @@ impl Render for HistoryPage {
         }
         let entries = if self.tab == HistTab::Device { store::history_list(&q, self.limit) } else { Vec::new() };
         let mut list = div().flex().flex_col().gap_4().flex_1().min_w_0();
+        // days and videos, each with a fixed height so only the ones on screen are built
+        let rem = window.rem_size();
+        let (entry_h, head_h) = (sc(246.) * (9. / 16.) + rem * 0.5, rem * 2.75);
+        let mut rows: Vec<(Pixels, Option<String>, usize)> = Vec::new();
         let mut cur_day = String::new();
-        for h in &entries {
+        for (n, h) in entries.iter().enumerate() {
             let day = chrono::DateTime::from_timestamp(h.watched_at, 0)
                 .map(|d| d.with_timezone(&chrono::Local).format("%A, %B %-d, %Y").to_string())
                 .unwrap_or_default();
             if day != cur_day {
-                list = list.child(div().pt_4().text_lg().font_weight(FontWeight::BOLD).text_color(p.text).child(day.clone()));
+                rows.push((head_h, Some(day.clone()), n));
                 cur_day = day;
             }
-            let id = h.video.id.clone();
-            list = list.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(video_row(&h.video, sc(246.), cx)))
-                    .child(icon_button(SharedString::from(format!("hx-{}", h.video.id)), "x", cx).on_click(cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        store::history_remove(&id);
-                        cx.default_global::<Watched>().0.remove(&id);
-                        crate::ui::app::refresh_all_pages(cx);
-                    }))),
-            );
+            rows.push((entry_h, None, n));
         }
+        let heights: Vec<Pixels> = rows.iter().map(|r| r.0).collect();
+        list = windowed_rows(list, &heights, rem, &self.scroll, |k| {
+            let (_, head, n) = &rows[k];
+            if let Some(day) = head {
+                return div().pt_4().text_lg().font_weight(FontWeight::BOLD).text_color(p.text).child(day.clone()).into_any_element();
+            }
+            let h = &entries[*n];
+            let id = h.video.id.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(video_row(&h.video, sc(246.), cx)))
+                .child(history_remove_button(SharedString::from(format!("hx-{}", h.video.id)), cx).on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    store::history_remove(&id);
+                    cx.default_global::<Watched>().0.remove(&id);
+                    crate::ui::app::refresh_all_pages(cx);
+                })))
+                .into_any_element()
+        });
         if self.tab == HistTab::Account {
-            list = self.account_list(&q, cx);
+            list = self.account_list(&q, window, cx);
         } else if self.tab == HistTab::Searches {
             list = self.search_list(&q, cx);
         } else if entries.is_empty() {
@@ -399,7 +418,7 @@ impl Render for HistoryPage {
                                     .flex_1()
                                     .min_w_0()
                                     .h_full()
-                                    .child(page_scroll("hist-scroll", &self.scroll).child(div().flex().pb_24().child(list))),
+                                    .child(page_scroll("hist-scroll", &self.scroll).child(div().flex().pb_24().pr_4().child(list))),
                             )
                             .child(side),
                     ),
@@ -410,13 +429,16 @@ impl Render for HistoryPage {
 
 pub struct LibraryPage {
     scroll: ScrollHandle,
+    /// the History strip, which scrolls sideways (wheel, or drag with the right button)
+    hist_scroll: ScrollHandle,
+    hist_drag: Option<(Pixels, Pixels)>,
     /// the signed-in account's YouTube playlists
     yt: Option<Load<Vec<crate::api::types::PlaylistItem>>>,
 }
 
 impl LibraryPage {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut s = Self { scroll: ScrollHandle::new(), yt: None };
+        let mut s = Self { scroll: ScrollHandle::new(), hist_scroll: ScrollHandle::new(), hist_drag: None, yt: None };
         if crate::api::auth::signed_in() {
             s.yt = Some(Load::Loading);
             cx.spawn(async move |this, cx| {
@@ -520,7 +542,49 @@ impl Render for LibraryPage {
                                     .child(section_title(translate("History"), cx))
                                     .child(pill("lib-hist", None, "View all", cx).on_click(|_, window, cx| navigate(Route::History, window, cx))),
                             )
-                            .child(div().flex().gap_4().overflow_hidden().children(history.iter().take(6).map(|v| video_card(v, hw, true, cx)))),
+                            .child(
+                                div()
+                                    .id("lib-hist-row")
+                                    .flex()
+                                    .gap_4()
+                                    .overflow_x_scroll()
+                                    .track_scroll(&self.hist_scroll)
+                                    // the wheel moves the strip sideways while it has room to move
+                                    .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+                                        let d = ev.delta.pixel_delta(window.line_height());
+                                        let at = this.hist_scroll.offset();
+                                        let max = this.hist_scroll.max_offset().x;
+                                        let room = (d.y < px(0.) && at.x > -max + px(0.5)) || (d.y > px(0.) && at.x < px(-0.5));
+                                        if room && d.y.abs() >= d.x.abs() {
+                                            let x = (at.x + d.y).clamp(-max, px(0.));
+                                            this.hist_scroll.set_offset(point(x, at.y));
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }
+                                    }))
+                                    // dragging with the right button carries it along (instead of the context menu)
+                                    .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                        if ev.button == MouseButton::Right {
+                                            this.hist_drag = Some((ev.position.x, this.hist_scroll.offset().x));
+                                            cx.stop_propagation();
+                                        }
+                                    }))
+                                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                                        if ev.pressed_button != Some(MouseButton::Right) {
+                                            this.hist_drag = None;
+                                            return;
+                                        }
+                                        if let Some((x0, off0)) = this.hist_drag {
+                                            let max = this.hist_scroll.max_offset().x;
+                                            let at = this.hist_scroll.offset();
+                                            this.hist_scroll.set_offset(point((off0 + (ev.position.x - x0)).clamp(-max, px(0.)), at.y));
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .on_mouse_up(MouseButton::Right, cx.listener(|this, _, _, _| this.hist_drag = None))
+                                    .on_mouse_up_out(MouseButton::Right, cx.listener(|this, _, _, _| this.hist_drag = None))
+                                    .children(history.iter().take(12).map(|v| div().flex_none().child(video_card(v, hw, true, cx)))),
+                            ),
                     )
                 })
                 .when_some(self.yt.as_ref().map(|l| match l {

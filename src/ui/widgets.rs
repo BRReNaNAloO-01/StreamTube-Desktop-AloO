@@ -83,6 +83,9 @@ pub fn scroll_viewport<H: PageScrollHandle + Clone + 'static, E: IntoElement>(
         GLIDES.with(|g| g.borrow_mut().remove(id));
     }
     let mode = if settings.always_scrollbars { ScrollbarMode::Always } else { ScrollbarMode::Hover };
+    // the "back to the top" button shows once the page has been scrolled down a good way
+    // (not on Settings and Shorts, which have their own way around)
+    let show_top = id != "settings-scroll" && !id.contains("shorts") && -handle.offset().y > px(600.);
     div()
         .id(id)
         .relative()
@@ -100,9 +103,38 @@ pub fn scroll_viewport<H: PageScrollHandle + Clone + 'static, E: IntoElement>(
                 Scrollbar::vertical(handle).id("page-scrollbar").mode(mode).viewport_from_layout(),
             ))
         })
+        .when(show_top, |page| page.child(back_to_top(id, shared.clone(), cx)))
         .when(settings.middle_click_scroll && !window.is_inspector_picking(cx), |page| {
             autoscroll(page, id, shared, window, cx)
         })
+}
+
+/// The square "back to the top" button at the bottom right of a scrolled page.
+fn back_to_top(id: &'static str, handle: Rc<dyn PageScrollHandle>, cx: &App) -> Div {
+    let p = pal(cx);
+    div().absolute().right(sc(28.)).bottom(sc(28.)).child(
+        div()
+            .id(SharedString::from(format!("to-top-{id}")))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(sc(46.))
+            .rounded(rems(0.75))
+            .bg(p.surface2)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.hover))
+            .child(icon("to-top").size_5().text_color(p.text))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                GLIDES.with(|g| g.borrow_mut().remove(id));
+                let at = handle.offset();
+                handle.set_offset(point(at.x, px(0.)));
+                cx.refresh_windows();
+            }),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -444,6 +476,38 @@ pub fn nested_scroll(id: impl Into<ElementId>, list: impl IntoElement) -> Statef
 /// page is laid out but its content doesn't fill it (nothing to scroll yet).
 fn scroll_limit(handle: &dyn ScrollbarHandle) -> Pixels {
     (handle.content_size().height - handle.viewport_bounds().size.height).max(px(0.))
+}
+
+/// A long list that stays fast: only the rows on screen (and a screen above and below) are
+/// built, empty space stands in for the rest, so scrolling deep into a list costs no more than
+/// the top of it. Every row has the height given for it (its content is clipped to it).
+pub fn windowed_rows(mut list: Div, heights: &[Pixels], gap: Pixels, scroll: &ScrollHandle, mut build: impl FnMut(usize) -> AnyElement) -> Div {
+    let mut tops = Vec::with_capacity(heights.len());
+    let mut y = px(0.);
+    for h in heights {
+        tops.push(y);
+        y += *h + gap;
+    }
+    let total = y;
+    let view_top = -scroll.offset().y;
+    let view_h = scroll.bounds().size.height.max(px(700.));
+    let (lo, hi) = (view_top - view_h, view_top + view_h * 2.0);
+    let first = heights.iter().zip(&tops).position(|(h, t)| *t + *h >= lo).unwrap_or(heights.len());
+    if first >= heights.len() {
+        return list.child(div().flex_none().h((total - gap).max(px(0.))));
+    }
+    let last = heights.iter().zip(&tops).rposition(|(_, t)| *t <= hi).map_or(0, |i| i + 1).max(first + 1);
+    if first > 0 {
+        list = list.child(div().flex_none().h((tops[first] - gap).max(px(0.))));
+    }
+    for i in first..last {
+        list = list.child(div().flex_none().h(heights[i]).overflow_hidden().child(build(i)));
+    }
+    if last < heights.len() {
+        let bottom = tops[last - 1] + heights[last - 1];
+        list = list.child(div().flex_none().h((total - bottom - gap * 2.0).max(px(0.))));
+    }
+    list
 }
 
 pub fn near_bottom(handle: &impl ScrollbarHandle, margin: f32) -> bool {

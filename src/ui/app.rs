@@ -555,6 +555,11 @@ impl Global for OpenMenu {}
 pub struct MenuWindow(pub Option<AnyWindowHandle>);
 impl Global for MenuWindow {}
 
+/// The hover label of a button: `.tooltip(tip("Refresh"))`.
+pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(t(text).to_string()).build(window, cx)
+}
+
 /// Where the account menu opens: beside the sidebar and down at the bottom edge of the window
 /// (the menu is pushed up to fit), so it never covers the sidebar's own icons.
 fn account_menu_pos(window: &Window, full_sidebar: bool) -> Point<Pixels> {
@@ -812,10 +817,16 @@ pub(crate) fn watch_rail_width(viewport_width: Pixels) -> Pixels {
 
 /// Outfit for Latin-script languages; the system font elsewhere (Outfit has no Cyrillic, Arabic or CJK glyphs).
 fn ui_font_family() -> &'static str {
-    let lang = store::settings_snapshot().language.clone();
-    match lang.split(['-', '_']).next() {
+    let s = store::settings_snapshot();
+    match s.language.split(['-', '_']).next() {
         Some("ar" | "ja" | "kk" | "ru" | "uk" | "zh") => ".SystemUIFont",
-        _ => "Outfit",
+        // the font the user picked in Settings > Personalization
+        _ => match s.ui_font.as_str() {
+            "Segoe UI" => "Segoe UI",
+            "Arial" => "Arial",
+            "Calibri" => "Calibri",
+            _ => "Outfit",
+        },
     }
 }
 
@@ -2298,77 +2309,6 @@ impl AppView {
         cx.refresh_windows();
     }
 
-    /// The account's avatar, or the "Sign in" button (just its icon when `compact`).
-    fn account_button(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        if crate::incognito::active() {
-            return div()
-                .id("account-incognito")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size_9()
-                .ml_2()
-                .rounded_full()
-                .bg(p.chip)
-                .border_1()
-                .border_color(p.border)
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.hover))
-                .child(icon("incognito").size_5().text_color(p.text))
-                .on_click(|ev, window, cx| {
-                    let items = vec![
-                        MenuItem::new("incognito", t("You're incognito"), |_, _| {}),
-                        MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
-                        MenuItem::new("incognito", t("Turn off Incognito"), |_, cx| set_incognito(false, cx)),
-                    ];
-                    open_menu(ev.position(), items, window, cx);
-                })
-                .into_any_element();
-        }
-        if !crate::api::auth::signed_in() {
-            return div()
-                .id("sign-in")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .h_9()
-                .when(compact, |d| d.w_9())
-                .when(!compact, |d| d.px_3())
-                .ml_2()
-                .rounded_full()
-                .border_1()
-                .border_color(p.border)
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.link)
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.hover))
-                .child(icon("circle-user").size_5().text_color(p.link))
-                .when(!compact, |d| d.child(t("Sign in")))
-                .when(compact, |d| d.tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("Sign in")).build(window, cx)))
-                .on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx)))
-                .into_any_element();
-        }
-        let acc = crate::api::auth::account().unwrap_or_default();
-        div()
-            .id("account")
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size_10()
-            .ml_1()
-            .rounded_full()
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.hover))
-            .child(crate::ui::avatar(acc.avatar.as_deref(), px(30.), &acc.name, cx))
-            .on_click(move |ev, window, cx| open_account_menu(ev.position(), window, cx))
-            .into_any_element()
-    }
 
     pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         self.go_inner(route, false, window, cx);
@@ -3044,75 +2984,6 @@ impl AppView {
         cx.notify();
     }
 
-    fn render_dl_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let (active, prog) = crate::downloads::summary(cx);
-        let open = self.dl_panel;
-        let mut btn = div()
-            .id("dl")
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size_10()
-            .rounded_full()
-            .cursor_pointer()
-            .when(open, |d| d.bg(p.hover))
-            .hover(move |s| s.bg(p.hover))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.dl_panel ^= true;
-                cx.notify();
-            }));
-        if active > 0 {
-            btn = btn
-                .child(
-                    icon("arrow-down-to-line").size_5().text_color(p.accent).with_animation(
-                        "dl-bob",
-                        Animation::new(std::time::Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.35, 1.0)),
-                        |svg, d| svg.opacity(d),
-                    ),
-                )
-                // progress track under the icon
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(9.))
-                        .right(px(9.))
-                        .bottom(px(5.))
-                        .h(px(3.))
-                        .rounded_full()
-                        .bg(p.border)
-                        .child(div().h_full().rounded_full().bg(p.accent).w(relative(prog.clamp(0.04, 1.0)))),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(1.))
-                        .right(px(0.))
-                        .min_w(px(16.))
-                        .h(px(16.))
-                        .px(px(4.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(p.accent)
-                        .text_size(px(10.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(p.on_accent)
-                        .child(active.to_string())
-                        .with_animation(
-                            SharedString::from(format!("dl-badge-{active}")),
-                            Animation::new(std::time::Duration::from_millis(350)).with_easing(ease_out_quint()),
-                            |d, t| d.opacity(t),
-                        ),
-                );
-        } else {
-            btn = btn.child(icon("download").text_color(p.text));
-        }
-        btn.into_any_element()
-    }
 
     fn render_dl_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.dl_panel {
@@ -3350,11 +3221,7 @@ impl AppView {
     /// A key press that doesn't come from the keyboard (a controller button): `chord` is the key
     /// the app listens for, written like `keymap::ACTIONS` does.
     fn press_default_key(&mut self, chord: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let (shift, key) = match chord.strip_prefix("shift+") {
-            Some(k) => (true, k),
-            None => (false, chord),
-        };
-        let keystroke = Keystroke { modifiers: Modifiers { shift, ..Default::default() }, key: key.to_string(), key_char: None };
+        let keystroke = crate::keymap::keystroke_for(chord);
         let down = KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false };
         crate::keymap::bypass(true);
         self.on_key(&down, window, cx);
@@ -3363,34 +3230,52 @@ impl AppView {
         crate::keymap::bypass(false);
     }
 
-    /// Reads game controllers in the background and turns their buttons into key presses.
+    /// Reads the game controller in the background: the sticks drive the pointer and the
+    /// scrolling, the buttons do their actions (keys, mouse clicks).
     fn start_gamepad(cx: &mut Context<Self>) {
         if !crate::gamepad::SUPPORTED {
             return;
         }
-        cx.spawn(async move |_this, cx| loop {
-            cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-            let pressed = crate::gamepad::poll();
-            if pressed.is_empty() {
-                continue;
-            }
-            let settings = store::settings_snapshot();
-            if !settings.gamepad_enabled || crate::keymap::capturing() {
-                continue;
-            }
-            let chords: Vec<&'static str> = pressed
-                .iter()
-                .filter_map(|b| crate::keymap::default_chord(&crate::gamepad::action_for(b, &settings.gamepad_map)))
-                .collect();
-            let _ = cx.update(|cx| {
-                let Some(w) = cx.active_window() else { return };
-                let _ = w.update(cx, |_, window, cx| {
-                    let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) else { return };
-                    for chord in &chords {
-                        app.update(cx, |a, cx| a.press_default_key(chord, window, cx));
+        cx.spawn(async move |_this, cx| {
+            let mut pad = crate::gamepad::Controller::new();
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                if !store::settings_snapshot().gamepad_enabled || crate::keymap::capturing() {
+                    continue;
+                }
+                let cfg = crate::gamepad::Config::from_settings();
+                let active = cx.update(|cx| cx.active_window().is_some());
+                // a failure while reading the controller must never close the app
+                let outs = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pad.tick(&cfg, active))).unwrap_or_default();
+                if outs.is_empty() {
+                    continue;
+                }
+                cx.update(|cx| {
+                    let window = cx.active_window();
+                    for out in outs {
+                        match out {
+                            crate::gamepad::Out::Up(action) => crate::gamepad::mouse_button(&action, false),
+                            crate::gamepad::Out::Down(action) => match action.as_str() {
+                                a if a.starts_with("mouse_") => crate::gamepad::mouse_button(a, true),
+                                "scroll_up" => crate::gamepad::wheel(1.0),
+                                "scroll_down" => crate::gamepad::wheel(-1.0),
+                                id => {
+                                    let (Some(chord), Some(w)) = (crate::keymap::default_chord(id), window) else { continue };
+                                    let _ = w.update(cx, |_, window, cx| {
+                                        let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) else { return };
+                                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                            app.update(cx, |a, cx| a.press_default_key(chord, window, cx));
+                                        }));
+                                        if result.is_err() {
+                                            crate::crash::note("a controller button press failed (see the panic above)");
+                                        }
+                                    });
+                                }
+                            },
+                        }
                     }
                 });
-            });
+            }
         })
         .detach();
     }
@@ -3436,6 +3321,14 @@ impl AppView {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // a failure inside a shortcut is written to the crash log instead of closing the app
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.on_key_inner(ev, window, cx)));
+        if result.is_err() {
+            crate::crash::note("a key press failed (see the panic above)");
+        }
+    }
+
+    fn on_key_inner(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Settings is waiting for the key to give to a shortcut
         if crate::keymap::capturing() {
             crate::keymap::capture(ev);
@@ -3609,6 +3502,32 @@ impl AppView {
         // typing in a text field (chat, filters, channel search...) isn't a shortcut
         if window.focused(cx).map(|f| f != self.focus).unwrap_or(false) {
             return;
+        }
+        // app shortcuts that can be remapped (Settings > Shortcuts)
+        if !m.control && !m.alt && !m.platform {
+            match (k, m.shift) {
+                ("backspace", false) if !self.history.is_empty() => {
+                    self.back(window, cx);
+                    return;
+                }
+                ("/", false) => {
+                    let focus = self.search.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                    return;
+                }
+                ("w", true) | ("d", true) | ("s", true) => {
+                    let video = player(cx).read(cx).video.clone();
+                    if let Some(v) = video {
+                        match k {
+                            "w" => crate::ui::cards::save_to_watch_later_now(&v, cx),
+                            "d" => crate::downloads::start(v, None, cx),
+                            _ => open_save_dialog(v, window, cx),
+                        }
+                        return;
+                    }
+                }
+                _ => {}
+            }
         }
         // scrolling from the keyboard: PageUp/PageDown everywhere; the arrows,
         // Home/End and Space too on pages without a big player (on the watch page
@@ -3809,18 +3728,21 @@ impl AppView {
                     })))
                     .child(
                         icon_button("back", "arrow-left", cx)
+                            .tooltip(tip("Back"))
                             .when(!can_back, |d| d.opacity(0.35))
                             .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
                     )
                     .child(
                         icon_button("forward", "arrow-right", cx)
+                            .tooltip(tip("Forward"))
                             .when(!can_forward, |d| d.opacity(0.35))
                             .on_click(cx.listener(|this, _, window, cx| this.forward(window, cx))),
                     )
                     .when(roomy, |d| {
-                        d.child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
+                        d.child(icon_button("refresh", "rotate-cw", cx).tooltip(tip("Refresh")).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
                             .child(
                                 icon_button("new-tab", "plus", cx)
+                                    .tooltip(tip("New tab"))
                                     .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
                             )
                     })
@@ -3881,9 +3803,10 @@ impl AppView {
                                     .id("suggestions")
                                     .when(cfg!(target_os = "linux"), |d| d.occlude())
                                     .absolute()
-                                    .top(px(44.))
+                                    .top(relative(1.))
+                                    .mt_1()
                                     .left_0()
-                                    .right(px(64.))
+                                    .right(sc(64.))
                                     .py_2()
                                     .rounded_lg()
                                     .bg(p.surface2)
@@ -4194,6 +4117,7 @@ impl AppView {
             if account {
                 col = col.child(rail("r-liked", "thumbs-up", liked.clone(), route == liked, cx));
             }
+            col = col.child(rail("r-channels", "channels", Route::Channels, route == Route::Channels, cx));
             return col
                 .child(div().flex_1().min_h(px(8.)))
                 .child(line())
@@ -4278,6 +4202,7 @@ impl AppView {
         if account {
             col = col.child(entry("s-account-liked", "thumbs-up", "Liked videos", liked.clone(), route == liked, cx));
         }
+        col = col.child(entry("s-channels", "channels", "Channels", Route::Channels, route == Route::Channels, cx));
         col.child(div().flex_1().min_h(px(8.)))
             .child(sep())
             .child(profile)
@@ -5502,7 +5427,7 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
     let max_h = (window.viewport_size().height - px(16.)).max(px(80.));
     let (pos, content) = cx.global::<OpenMenu>().0.clone()?;
     if let MenuContent::Player(items) = content {
-        return Some(player_menu(pos, items, max_h));
+        return Some(player_menu(pos, items, max_h, p));
     }
     let body = match content {
         MenuContent::View(view) => view.into_any_element(),
@@ -5567,27 +5492,29 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
     )
 }
 
-fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, max_h: Pixels) -> AnyElement {
-    let text = hsla(0., 0., 0.933, 1.);
+fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, max_h: Pixels, p: Pal) -> AnyElement {
+    // compact rows in the app's own colours: icon, name and, for the toggles, a switch
     let rows = items.into_iter().enumerate().map(move |(i, it)| {
         let act = it.action.clone();
         div()
-            .when(it.divider, |d| d.child(div().mx_0().my_1().h(px(1.)).bg(hsla(0., 0., 1., 0.2))))
+            .when(it.divider, |d| d.child(div().mx_2().my_1().h(px(1.)).bg(p.border)))
             .child(
                 div()
                     .id(SharedString::from(format!("pm-{i}")))
                     .flex()
                     .items_center()
-                    .h(sc(40.))
-                    .pr(px(15.))
+                    .h(sc(32.))
+                    .mx_1()
+                    .px_2()
+                    .gap_2()
+                    .rounded(rems(0.5))
                     .cursor_pointer()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(text)
-                    .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
-                    .child(div().w(sc(44.)).flex_none().flex().justify_center().child(icon(it.icon).size(px(20.)).text_color(text)))
-                    .child(div().flex_1().pr_4().child(it.label.clone()))
-                    .when_some(it.checked, |d, on| d.child(menu_checkbox(on)))
+                    .text_size(sc(13.))
+                    .text_color(p.text)
+                    .hover(move |s| s.bg(p.hover))
+                    .child(div().w(sc(22.)).flex_none().flex().justify_center().child(icon(it.icon).size(sc(16.)).text_color(p.text2)))
+                    .child(div().flex_1().min_w_0().whitespace_nowrap().child(it.label.clone()))
+                    .when_some(it.checked, |d, on| d.child(menu_checkbox(on, p)))
                     .on_click(move |_, window, cx| {
                         cx.set_global(OpenMenu(None));
                         act(window, cx);
@@ -5600,13 +5527,15 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, max_h: Pixels) -> AnyEl
             div()
                 .id("ctx-menu")
                 .occlude()
-                .w(sc(270.))
+                .w(sc(250.))
                 .max_h(max_h)
                 .overflow_y_scroll()
-                .py_2()
-                .rounded(px(12.))
-                // youtube.com blurs what's behind its 60% black; without a blur, a darker fill keeps it readable
-                .bg(hsla(0., 0., 0.08, 0.9))
+                .py_1()
+                .rounded(rems(0.75))
+                .bg(p.surface2)
+                .border_1()
+                .border_color(p.border)
+                .shadow_xl()
                 .on_mouse_down_out(|_, _, cx| {
                     cx.set_global(OpenMenu(None));
                     cx.refresh_windows();
@@ -5618,24 +5547,22 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, max_h: Pixels) -> AnyEl
     .into_any_element()
 }
 
-/// youtube.com's on/off checkbox in its menus: a small pill with a knob.
-fn menu_checkbox(on: bool) -> impl IntoElement {
+/// The on/off switch of a menu entry, in the accent colour when on.
+fn menu_checkbox(on: bool, p: Pal) -> impl IntoElement {
     div()
         .flex_none()
-        .w(px(34.))
-        .h(px(14.))
-        .rounded_full()
-        .bg(if on { hsla(0., 0., 1., 0.45) } else { hsla(0., 0., 1., 0.3) })
         .relative()
+        .w(sc(30.))
+        .h(sc(16.))
+        .rounded_full()
+        .bg(if on { p.accent } else { p.hover })
         .child(
             div()
                 .absolute()
-                .top(px(-3.))
-                .when(on, |d| d.right(px(-2.)))
-                .when(!on, |d| d.left(px(-2.)))
-                .size(px(18.))
+                .top(sc(2.))
+                .left(if on { sc(16.) } else { sc(2.) })
+                .size(sc(12.))
                 .rounded_full()
-                .bg(if on { hsla(0., 0., 1., 1.) } else { hsla(0., 0., 0.75, 1.) })
-                .shadow_sm(),
+                .bg(if on { p.on_accent } else { p.text2 }),
         )
 }
